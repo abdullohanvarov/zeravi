@@ -164,9 +164,9 @@ def main():
             f'Maintainer: {maintainer}\nSection: net\nPriority: optional\n'
             f'Installed-Size: {installed_kib}\nDepends: {dependencies}\n'
             'Homepage: https://github.com/abdullohanvarov/zeravi\n'
-            'Description: Local desktop workspace for remote Linux servers\n'
-            ' SSH terminals, SFTP file management, native file-manager transfers,\n'
-            ' remote editing, Python bot hosting, and Linux server monitoring.\n')
+            'Description: Desktop SSH client for remote Linux servers\n'
+            ' SSH terminals, SFTP file management, remote editing, port tunnels,\n'
+            ' services, containers and server monitoring in one window.\n')
         refresh = '''#!/bin/sh
 set -e
 if command -v update-desktop-database >/dev/null 2>&1; then

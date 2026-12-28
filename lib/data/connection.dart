@@ -1,5 +1,8 @@
 enum AuthMethod { privateKey, password }
 
+/// Colour labels help tell environments apart (for example red = production).
+enum ServerLabel { none, red, amber, green, blue, violet }
+
 class ServerConnection {
   const ServerConnection({
     required this.id,
@@ -10,18 +13,48 @@ class ServerConnection {
     this.authMethod = AuthMethod.privateKey,
     this.keyPath = '',
     this.vscodeAlias = '',
+    this.group = '',
+    this.label = ServerLabel.none,
+    this.favorite = false,
+    this.jumpId = '',
+    this.lastUsed = 0,
   });
 
-  final String id;
-  final String name;
-  final String host;
-  final String username;
+  final String id, name, host, username;
   final int port;
   final AuthMethod authMethod;
-  final String keyPath;
-  final String vscodeAlias;
+  final String keyPath, vscodeAlias, group;
+  final ServerLabel label;
+  final bool favorite;
 
-  String get address => '$username@$host:$port';
+  /// Id of another saved server to connect through, or empty.
+  final String jumpId;
+
+  /// Milliseconds since epoch of the last successful connection.
+  final int lastUsed;
+
+  String get address => '$username@$host${port == 22 ? '' : ':$port'}';
+
+  ServerConnection copyWith({
+    String? id,
+    String? name,
+    bool? favorite,
+    int? lastUsed,
+  }) => ServerConnection(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    host: host,
+    username: username,
+    port: port,
+    authMethod: authMethod,
+    keyPath: keyPath,
+    vscodeAlias: vscodeAlias,
+    group: group,
+    label: label,
+    favorite: favorite ?? this.favorite,
+    jumpId: jumpId,
+    lastUsed: lastUsed ?? this.lastUsed,
+  );
 
   Map<String, Object?> toMap() => {
     'id': id,
@@ -32,6 +65,11 @@ class ServerConnection {
     'auth_method': authMethod.name,
     'key_path': keyPath,
     'vscode_alias': vscodeAlias,
+    'grp': group,
+    'label': label.name,
+    'favorite': favorite ? 1 : 0,
+    'jump_id': jumpId,
+    'last_used': lastUsed,
   };
 
   factory ServerConnection.fromMap(Map<String, Object?> map) =>
@@ -44,8 +82,43 @@ class ServerConnection {
         authMethod: AuthMethod.values.byName(map['auth_method'] as String),
         keyPath: map['key_path'] as String,
         vscodeAlias: map['vscode_alias'] as String,
+        group: map['grp'] as String? ?? '',
+        label: ServerLabel.values.asNameMap()[map['label']] ?? ServerLabel.none,
+        favorite: map['favorite'] == 1,
+        jumpId: map['jump_id'] as String? ?? '',
+        lastUsed: map['last_used'] as int? ?? 0,
       );
 }
+
+/// A saved shell command. [connectionId] is empty when it applies everywhere.
+class Snippet {
+  const Snippet({
+    required this.id,
+    required this.title,
+    required this.command,
+    this.connectionId = '',
+  });
+  final String id, title, command, connectionId;
+}
+
+/// Makes [remoteHost]:[remotePort], as seen by the server, reachable on
+/// 127.0.0.1:[localPort].
+class TunnelConfig {
+  const TunnelConfig({
+    required this.id,
+    required this.connectionId,
+    required this.name,
+    required this.localPort,
+    required this.remoteHost,
+    required this.remotePort,
+    this.autoStart = false,
+  });
+  final String id, connectionId, name, remoteHost;
+  final int localPort, remotePort;
+  final bool autoStart;
+}
+
+String newId() => DateTime.now().microsecondsSinceEpoch.toString();
 
 String? validateHost(String? value) {
   final host = value?.trim() ?? '';

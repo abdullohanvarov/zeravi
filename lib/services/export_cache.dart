@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'file_transfer.dart';
 import 'remote_session.dart';
@@ -14,18 +13,12 @@ class ExportCache {
   Future<Uri> prepare(
     RemoteSession remote,
     String path,
-    void Function(String, int, int) onProgress,
-  ) async {
+    void Function(String, int, int) onProgress, {
+    bool Function()? isCancelled,
+  }) async {
     final root =
         directory ??
-        Directory(
-          p.join(
-            (Platform.isLinux
-                ? Directory.systemTemp.path
-                : (await getTemporaryDirectory()).path),
-            'zeravi-exports',
-          ),
-        );
+        Directory(p.join(Directory.systemTemp.path, 'zeravi-exports'));
     await root.create(recursive: true);
     final cutoff = DateTime.now().subtract(const Duration(hours: 24));
     await for (final entry in root.list(followLinks: false)) {
@@ -41,7 +34,7 @@ class ExportCache {
     }
     final staging = await root.createTemp('item-');
     try {
-      final transfer = FileTransfer(remote);
+      final transfer = FileTransfer(remote, isCancelled: isCancelled);
       final plan = await transfer.prepare(TransferDirection.download, [
         path,
       ], staging.path);

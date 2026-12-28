@@ -86,8 +86,8 @@ void main() {
           .cast<List<int>>()
           .transform(utf8.decoder)
           .join();
-      shell.stdin.add(Uint8List.fromList(utf8.encode('ping\nexit\n')));
-      expect(await output, contains('echo: ping'));
+      shell.stdin.add(Uint8List.fromList(utf8.encode('echo pi""ng\nexit\n')));
+      expect(await output, matches(RegExp(r'[\r\n]ping\r\n')));
       await shell.done;
       session.close();
       await session.client.done;

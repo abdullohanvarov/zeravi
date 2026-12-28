@@ -27,9 +27,9 @@ Filesystem 1024-blocks Used Available Capacity Mounted on
 /dev/vda1 1000 400 550 40% /
 /dev/vdb1 2000 500 1400 25% /data mount
 __Z_PS__
-PID %CPU %MEM COMMAND
-12 33.3 4.2 worker
-13 1.0 0.1 sshd
+PID %CPU %MEM USER COMMAND
+12 33.3 4.2 app worker
+13 1.0 0.1 root sshd
 __Z_END__
 ''';
 
@@ -47,6 +47,8 @@ void main() {
     expect(data.disks.last.mount, '/data mount');
     expect(data.processes.first.pid, 12);
     expect(data.processes.first.cpu, 33.3);
+    expect(data.processes.first.user, 'app');
+    expect(data.processes.first.command, 'worker');
     expect(data.interface, 'eth0');
     expect(data.receiveRate, isNull);
   });

@@ -1,110 +1,81 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:ui' show AppExitResponse;
 
 import 'data/app_store.dart';
-import 'ui/workspace.dart';
-
-final storeProvider = FutureProvider<AppStore>((ref) async {
-  final store = await AppStore.open();
-  ref.onDispose(store.close);
-  return store;
-});
+import 'data/preferences.dart';
+import 'state/app_model.dart';
+import 'ui/kit.dart';
+import 'ui/shell.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: ZeraviApp()));
+  try {
+    runApp(ZeraviApp(model: AppModel(AppStore.open())));
+  } catch (error) {
+    runApp(_StorageError('$error'));
+  }
 }
 
-class ZeraviApp extends ConsumerStatefulWidget {
-  const ZeraviApp({super.key, this.nativeDragEnabled = true});
-  final bool nativeDragEnabled;
+class ZeraviApp extends StatefulWidget {
+  const ZeraviApp({super.key, required this.model, this.nativeDrag = true});
+  final AppModel model;
+  final bool nativeDrag;
   @override
-  ConsumerState<ZeraviApp> createState() => _ZeraviAppState();
+  State<ZeraviApp> createState() => _ZeraviAppState();
 }
 
-class _ZeraviAppState extends ConsumerState<ZeraviApp> {
-  ThemeMode? themeMode;
+class _ZeraviAppState extends State<ZeraviApp> {
+  final shell = GlobalKey<ShellState>();
+  late final lifecycle = AppLifecycleListener(
+    onExitRequested: () async => await shell.currentState?.confirmExit() ?? true
+        ? AppExitResponse.exit
+        : AppExitResponse.cancel,
+  );
 
-  ThemeData theme(Brightness brightness) {
-    final dark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xff4ddbb3),
-      brightness: brightness,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: dark
-          ? const Color(0xff101419)
-          : const Color(0xfff7f9fa),
-      fontFamily: 'sans',
-      dividerColor: dark ? const Color(0xff29313a) : const Color(0xffdde4e8),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        isDense: true,
-      ),
-      tooltipTheme: const TooltipThemeData(
-        waitDuration: Duration(milliseconds: 400),
-      ),
-    );
+  @override
+  void initState() {
+    super.initState();
+    lifecycle;
   }
 
   @override
+  void dispose() {
+    lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.model,
+    builder: (context, child) => MaterialApp(
+      title: 'Zeravi',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(Brightness.light, widget.model.prefs.accent),
+      darkTheme: buildTheme(Brightness.dark, widget.model.prefs.accent),
+      themeMode: widget.model.prefs.theme,
+      themeAnimationDuration: Duration.zero,
+      home: child,
+    ),
+    child: Shell(
+      key: shell,
+      model: widget.model,
+      nativeDrag: widget.nativeDrag,
+    ),
+  );
+}
+
+class _StorageError extends StatelessWidget {
+  const _StorageError(this.error);
+  final String error;
+  @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Zeravi',
     debugShowCheckedModeBanner: false,
-    theme: theme(Brightness.light),
-    darkTheme: theme(Brightness.dark),
-    themeMode:
-        themeMode ??
-        (ref.watch(storeProvider).asData?.value.setting('theme') == 'light'
-            ? ThemeMode.light
-            : ThemeMode.dark),
-    home: ref
-        .watch(storeProvider)
-        .when(
-          data: (store) => Workspace(
-            store: store,
-            nativeDragEnabled: widget.nativeDragEnabled,
-            onToggleTheme: () => setState(() {
-              final current =
-                  themeMode ??
-                  (store.setting('theme') == 'light'
-                      ? ThemeMode.light
-                      : ThemeMode.dark);
-              themeMode = current == ThemeMode.dark
-                  ? ThemeMode.light
-                  : ThemeMode.dark;
-              store.setSetting(
-                'theme',
-                themeMode == ThemeMode.light ? 'light' : 'dark',
-              );
-            }),
-          ),
-          loading: () =>
-              const Scaffold(body: Center(child: CircularProgressIndicator())),
-          error: (error, _) => Scaffold(
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.storage_rounded, size: 48),
-                    const SizedBox(height: 16),
-                    const Text('Could not open Zeravi’s local storage'),
-                    const SizedBox(height: 8),
-                    SelectableText('$error'),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: () => ref.invalidate(storeProvider),
-                      child: const Text('Try again'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+    theme: buildTheme(Brightness.dark, Accent.mint),
+    home: Scaffold(
+      body: EmptyState(
+        Icons.storage_rounded,
+        'Zeravi could not open its local storage',
+        'Check the permissions of ${AppStore.directory().path}, then start Zeravi again.\n\n$error',
+      ),
+    ),
   );
 }

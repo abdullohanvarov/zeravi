@@ -14,7 +14,9 @@ printf '__Z_UPTIME__\n'; cat /proc/uptime
 printf '__Z_NET__\n'; cat /proc/net/dev
 printf '__Z_ROUTE__\n'; cat /proc/net/route
 printf '__Z_DISK__\n'; df -Pk -x tmpfs -x devtmpfs
-printf '__Z_PS__\n'; ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 16
+printf '__Z_CORES__\n'; grep -c '^processor' /proc/cpuinfo
+printf '__Z_OS__\n'; (. /etc/os-release 2>/dev/null && printf '%s\n' "$PRETTY_NAME")
+printf '__Z_PS__\n'; ps -eo pid,pcpu,pmem,user:20,comm --sort=-pcpu | head -n 200
 printf '__Z_END__\n'
 ''';
 
@@ -33,10 +35,10 @@ class DiskUsage {
 }
 
 class ProcessUsage {
-  const ProcessUsage(this.pid, this.cpu, this.memory, this.command);
+  const ProcessUsage(this.pid, this.cpu, this.memory, this.user, this.command);
   final int pid;
   final double cpu, memory;
-  final String command;
+  final String user, command;
 }
 
 class NetworkCounter {
@@ -61,7 +63,11 @@ class ServerSnapshot {
     required this.defaultInterface,
     required this.disks,
     required this.processes,
+    this.cores,
+    this.os = '',
   });
+  final int? cores;
+  final String os;
   final DateTime time;
   final String hostname, kernel;
   final int? cpuTotal,
@@ -163,12 +169,14 @@ class ServerSnapshot {
     final processes = <ProcessUsage>[];
     for (final line in lines('PS').skip(1)) {
       final fields = line.trim().split(RegExp(r'\s+'));
-      if (fields.length < 4) continue;
+      if (fields.length < 5) continue;
       final pid = int.tryParse(fields[0]),
           cpu = double.tryParse(fields[1]),
           mem = double.tryParse(fields[2]);
       if (pid != null && cpu != null && mem != null) {
-        processes.add(ProcessUsage(pid, cpu, mem, fields.skip(3).join(' ')));
+        processes.add(
+          ProcessUsage(pid, cpu, mem, fields[3], fields.skip(4).join(' ')),
+        );
       }
     }
     final host = lines('HOST');
@@ -199,6 +207,8 @@ class ServerSnapshot {
       defaultInterface: defaultInterface,
       disks: disks,
       processes: processes,
+      cores: int.tryParse(lines('CORES').firstOrNull?.trim() ?? ''),
+      os: lines('OS').firstOrNull ?? '',
     );
     if (previous != null &&
         snap.cpuTotal != null &&
@@ -272,16 +282,21 @@ Future<ServerSnapshot> readServerSnapshot(
 }
 
 class ServerMonitor extends ChangeNotifier {
-  ServerMonitor(this.client, {this.seconds = 5}) {
+  ServerMonitor(this.client, {this.seconds = 5, this.paused = false}) {
     _schedule();
     refresh();
   }
   final SSHClient client;
   int seconds;
-  bool paused = false, busy = false, _disposed = false;
+  bool paused;
+  bool busy = false, _disposed = false;
   String? error;
   ServerSnapshot? snapshot;
-  final List<double?> cpuHistory = [];
+  static const historyLength = 60;
+  final List<double?> cpuHistory = [],
+      memoryHistory = [],
+      receiveHistory = [],
+      sendHistory = [];
   Timer? _timer;
 
   void _schedule() {
@@ -299,6 +314,9 @@ class ServerMonitor extends ChangeNotifier {
     if (!paused) refresh();
   }
 
+  /// Stops polling but keeps the last readings visible.
+  void stop() => _timer?.cancel();
+
   Future<void> refresh() async {
     if (busy || _disposed) return;
     busy = true;
@@ -308,8 +326,19 @@ class ServerMonitor extends ChangeNotifier {
       if (_disposed) return;
       snapshot = result;
       error = null;
-      cpuHistory.add(result.cpuPercent);
-      if (cpuHistory.length > 40) cpuHistory.removeAt(0);
+      void record(List<double?> history, double? value) {
+        history.add(value);
+        if (history.length > historyLength) history.removeAt(0);
+      }
+
+      record(cpuHistory, result.cpuPercent);
+      final used = result.memoryUsed, total = result.memoryTotal;
+      record(
+        memoryHistory,
+        used == null || total == null || total == 0 ? null : used / total * 100,
+      );
+      record(receiveHistory, result.receiveRate);
+      record(sendHistory, result.sendRate);
     } catch (e) {
       if (!_disposed) error = '$e';
     } finally {

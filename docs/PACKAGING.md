@@ -1,8 +1,8 @@
 # Debian installer
 
-Zeravi includes a local `.deb` builder for its Linux release bundle. The current
-installer targets the Ubuntu 26.04 amd64 build host. It is not a cross-distribution
-binary: builds made on newer Ubuntu releases may need newer system libraries.
+Zeravi includes a local `.deb` builder for its Linux release bundle. The installer
+targets the release it is built on. It is not a cross-distribution binary: builds
+made on newer releases may need newer system libraries.
 
 ## Build
 
@@ -13,7 +13,7 @@ python3 tool/build_deb.py
 ```
 
 This runs the Flutter release build and writes the package and SHA256 checksum
-to `build/packages/`. Version `0.2.1+1` becomes Debian version `0.2.1-1`.
+to `build/packages/`. Version `1.0.0+1` becomes Debian version `1.0.0-1`.
 
 To package a release bundle that has already been built and checked:
 
@@ -31,16 +31,27 @@ an older target distribution rather than weakening those requirements by hand.
 
 ## Install or update
 
-For the amd64 preview package:
+For the amd64 package:
 
 ```sh
-sudo apt install ./build/packages/zeravi_0.2.1-1_amd64.deb
+sudo apt install ./build/packages/zeravi_1.0.0-1_amd64.deb
 ```
 
 Search the applications menu for **Zeravi**, or run `zeravi` from a terminal.
 The executable, Flutter engine, native plugins and SQLite library are installed
 under `/opt/zeravi`. A launcher is installed at `/usr/bin/zeravi`, with a desktop
 entry and scalable application icon in the standard system locations.
+
+## Install for one user, without root
+
+```sh
+flutter build linux --release
+python3 tool/install_user.py
+```
+
+This copies the release bundle to `~/.local/opt/zeravi`, links it as
+`~/.local/bin/zeravi` and adds a menu entry. Run it again to update. Remove it with
+`python3 tool/install_user.py --remove`.
 
 ## Verify and remove
 

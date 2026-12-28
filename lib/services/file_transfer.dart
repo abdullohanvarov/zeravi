@@ -35,11 +35,23 @@ class TransferPlan {
       items.where((item) => item.directory && item.existed).length;
 }
 
+class TransferCancelled implements Exception {
+  const TransferCancelled();
+  @override
+  String toString() => 'Transfer cancelled.';
+}
+
 /// Copy-only transfers. Links and special files are never traversed. Each file
 /// is staged beside its destination so a failed stream leaves the original intact.
 class FileTransfer {
-  FileTransfer(this.remote);
+  FileTransfer(this.remote, {bool Function()? isCancelled})
+    : isCancelled = isCancelled ?? (() => false);
   final RemoteSession remote;
+  final bool Function() isCancelled;
+
+  void _checkCancelled() {
+    if (isCancelled()) throw const TransferCancelled();
+  }
 
   Future<TransferPlan> prepare(
     TransferDirection direction,
@@ -91,6 +103,7 @@ class FileTransfer {
     String destination, [
     int depth = 0,
   ]) async {
+    _checkCancelled();
     if (depth > 128) {
       throw StateError('This folder tree is too deep to transfer.');
     }
@@ -144,6 +157,7 @@ class FileTransfer {
     final upload = plan.direction == TransferDirection.upload;
     var completed = 0;
     for (final item in plan.items) {
+      _checkCancelled();
       await _checkParents(plan, item.destination);
       final kind = await _destinationKind(plan, item.destination);
       if (kind == _Kind.unsupported ||
@@ -178,6 +192,8 @@ class FileTransfer {
       } else {
         var actualBytes = 0;
         void update(int bytes) {
+          // Throwing here stops the stream; staging files are then removed.
+          _checkCancelled();
           actualBytes = bytes;
           onProgress(item.destination, completed + bytes, plan.bytes);
         }

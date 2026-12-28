@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart' as native;
 
-/// Nautilus requests the URI after a drop. The URI is supplied only after the
+/// The file manager requests the URI after a drop. The URI is supplied only after the
 /// selected remote tree has been fully downloaded into private local staging.
 class NativeExportDrag extends StatelessWidget {
   const NativeExportDrag({
