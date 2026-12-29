@@ -114,3 +114,5 @@ The preview test also writes screenshots to `build/previews/`.
 - Interrupted transfers start again from the beginning.
 
 [Architecture and data handling](docs/ARCHITECTURE.md)
+
+Made by [Abdulloh Anvarov](https://anvarov.me). More about [Zeravi](https://anvarov.me/zeravi).
