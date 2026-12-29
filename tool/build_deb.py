@@ -39,7 +39,7 @@ def runtime_dependencies(bundle):
             raise RuntimeError(f'Unresolved runtime library in {binary.name}:\n{linked}')
         for name, path in re.findall(r'^\s*(\S+) => (/[^(]+?)\s+\(', linked, re.MULTILINE):
             resolved[name] = Path(path)
-    packages = {'openssh-client', 'xdg-utils'}
+    packages = {'openssh-client', 'python3', 'xdg-utils'}
     for name in required:
         path = resolved.get(name)
         if path is None:
@@ -105,6 +105,7 @@ def main():
         stage = Path(temp) / 'package'
         app = stage / 'opt' / 'zeravi'
         shutil.copytree(bundle, app)
+        shutil.copytree(ROOT / 'cli', app / 'cli', symlinks=True, ignore=shutil.ignore_patterns('__pycache__'))
         # Some Flutter plugins retain a CMake build RUNPATH. Replace only
         # development paths with the installed sibling-library location.
         for library in sorted((app / 'lib').glob('*.so')):
@@ -138,8 +139,10 @@ def main():
         binaries = stage / 'usr' / 'bin'
         binaries.mkdir(parents=True)
         launcher = binaries / 'zeravi'
-        launcher.write_text('#!/bin/sh\nexec /opt/zeravi/zeravi "$@"\n')
-        launcher.chmod(0o755)
+        launcher.symlink_to('/opt/zeravi/cli/zeravi')
+        completions = stage / 'usr/share/bash-completion/completions'
+        completions.mkdir(parents=True)
+        (completions / 'zeravi').write_text(output(str(ROOT / 'cli/zeravi'), 'completion', 'bash') + '\n')
         applications = stage / 'usr' / 'share' / 'applications'
         applications.mkdir(parents=True)
         desktop = applications / 'com.example.zeravi.desktop'
@@ -155,7 +158,7 @@ def main():
         for path in stage.rglob('*'):
             if path.is_symlink():
                 continue
-            path.chmod(0o755 if path.is_dir() or path == launcher or path == app / 'zeravi' else 0o644)
+            path.chmod(0o755 if path.is_dir() or path in (app / 'zeravi', app / 'cli/zeravi') else 0o644)
         metadata = stage / 'DEBIAN'
         metadata.mkdir()
         installed_kib = math.ceil(sum(p.stat().st_size for p in stage.rglob('*') if p.is_file()) / 1024)

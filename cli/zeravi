@@ -1,0 +1,973 @@
+#!/usr/bin/python3
+"""zeravi: use the servers saved in Zeravi from a terminal, a script or an AI agent.
+
+The real OpenSSH client does the work, so every ssh option behaves as usual. Zeravi
+supplies the address, key, jump host, trusted fingerprint and saved password.
+"""
+import concurrent.futures
+import ctypes
+import datetime
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+
+APP_ID = 'com.example.zeravi'
+VERSION = '1.1.0'
+SELF = Path(__file__).resolve()
+SHIMS = SELF.parent / 'shims'
+ASKPASS = SHIMS / 'zeravi-askpass'
+# ssh options that take a value, from ssh(1).
+SSH_VALUE_OPTIONS = set('BbcDEeFIiJLlmOoPpQRSWw')
+OUTPUT_LIMIT = 100_000
+# Names a server by its id, for the times this program calls itself through ssh.
+BY_ID = 'zeravi-id-'
+
+HELP = """\
+zeravi: your saved servers, from the terminal
+
+  zeravi                       pick a server and open a shell
+  zeravi SERVER                open a shell
+  zeravi SERVER COMMAND...     run a command, like ssh
+  zeravi SERVER -L 8080:localhost:80 -N      any ssh option works
+
+  zeravi run SERVER COMMAND... run without prompts, for scripts and AI agents
+      --json                   print exit code, stdout and stderr as JSON
+      --timeout SECONDS        give up after this long
+  zeravi list [--json]         list saved servers
+  zeravi scp|sftp|rsync ...    copy files, as in: zeravi scp a.txt SERVER:/tmp/
+  zeravi with PROGRAM ...      run any program that uses ssh (git, sshfs, ansible)
+  zeravi ssh ...               exactly like ssh, and knows your saved servers
+  zeravi disconnect [SERVER]   close connections that 'run' keeps open
+
+  zeravi add NAME USER@HOST[:PORT] [-i KEY] [--jump SERVER] [--group GROUP]
+  zeravi password SERVER [--forget]          save or forget its password
+  zeravi agents [allow|deny SERVER... | log] choose what AI agents may use
+  zeravi mcp                   serve allowed servers to an AI agent over MCP
+  zeravi completion bash|zsh   print shell completion
+  zeravi app                   open the Zeravi window
+
+SERVER is a saved name. Case does not matter, spaces can be dashes, and the first
+few letters are enough when only one server matches.
+"""
+COMMANDS = ['list', 'run', 'ssh', 'scp', 'sftp', 'rsync', 'with', 'disconnect', 'add',
+            'password', 'agents', 'mcp', 'completion', 'app', 'help']
+
+
+class Problem(Exception):
+    """A failure the user can act on."""
+
+
+# Saved servers -------------------------------------------------------------
+
+def data_file():
+    base = os.environ.get('XDG_DATA_HOME', '')
+    root = Path(base) if os.path.isabs(base) else Path.home() / '.local/share'
+    return root / APP_ID / 'zeravi.sqlite'
+
+
+def database(write=False):
+    path = data_file()
+    if not path.is_file():
+        raise Problem('No saved servers yet. Open Zeravi once (zeravi app) and add one.')
+    link = sqlite3.connect(f'{path.as_uri()}?mode={"rw" if write else "ro"}', uri=True, timeout=10)
+    link.row_factory = sqlite3.Row
+    return link
+
+
+def query(sql, *values):
+    link = database()
+    try:
+        return [dict(row) for row in link.execute(sql, values)]
+    finally:
+        link.close()
+
+
+def execute(sql, *values):
+    link = database(write=True)
+    try:
+        with link:
+            link.execute(sql, values)
+    finally:
+        link.close()
+
+
+def servers():
+    return query('SELECT * FROM connections ORDER BY favorite DESC, name COLLATE NOCASE')
+
+
+def slug(name):
+    return re.sub(r'[\s/:@]+', '-', name.strip().lower())
+
+
+def exact(name, saved):
+    if name.startswith(BY_ID):
+        return next((s for s in saved if s['id'] == name[len(BY_ID):]), None)
+    found = [s for s in saved if s['name'] == name] or [s for s in saved if slug(s['name']) == slug(name)]
+    return found[0] if len(found) == 1 else None
+
+
+def find(name, saved=None):
+    saved = servers() if saved is None else saved
+    server = exact(name, saved)
+    if server:
+        return server
+    wanted = slug(name)
+    for test in (lambda s: slug(s['name']).startswith(wanted), lambda s: wanted in slug(s['name'])):
+        found = [s for s in saved if wanted and test(s)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise Problem(f'"{name}" matches several servers: ' + ', '.join(s['name'] for s in found))
+    names = ', '.join(slug(s['name']) for s in saved) or 'none yet'
+    raise Problem(f'No saved server or command called "{name}". Saved servers: {names}')
+
+
+def address(server):
+    port = '' if server['port'] == 22 else f":{server['port']}"
+    return f"{server['username']}@{server['host']}{port}"
+
+
+# Keyring: the same single item the app writes --------------------------------
+
+class _Attribute(ctypes.Structure):
+    _fields_ = [('name', ctypes.c_char_p), ('type', ctypes.c_int)]
+
+
+class _Schema(ctypes.Structure):
+    _fields_ = [('name', ctypes.c_char_p), ('flags', ctypes.c_int),
+                ('attributes', _Attribute * 32), ('reserved', ctypes.c_int),
+                ('padding', ctypes.c_void_p * 7)]
+
+
+class _Error(ctypes.Structure):
+    _fields_ = [('domain', ctypes.c_uint32), ('code', ctypes.c_int), ('message', ctypes.c_char_p)]
+
+
+class Keyring:
+    LABEL = f'{APP_ID}/FlutterSecureStorage'.encode()
+    ACCOUNT = f'{APP_ID}.secureStorage'.encode()
+
+    def __init__(self):
+        try:
+            self.lib = ctypes.CDLL('libsecret-1.so.0')
+        except OSError:
+            raise Problem('The system keyring library (libsecret) is missing.')
+        self.schema = _Schema(name=self.LABEL)
+        self.schema.attributes[0] = _Attribute(b'account', 0)
+        self.lib.secret_password_lookup_sync.restype = ctypes.c_void_p
+
+    def _check(self, error):
+        if error:
+            raise Problem('The keyring refused: ' + error.contents.message.decode(errors='replace'))
+
+    def _read(self):
+        error = ctypes.POINTER(_Error)()
+        found = self.lib.secret_password_lookup_sync(
+            ctypes.byref(self.schema), None, ctypes.byref(error),
+            ctypes.c_char_p(b'account'), ctypes.c_char_p(self.ACCOUNT), None)
+        self._check(error)
+        if not found:
+            return {}
+        text = ctypes.string_at(found)
+        self.lib.secret_password_free(ctypes.c_void_p(found))
+        return json.loads(text) if text else {}
+
+    def get(self, server_id):
+        return self._read().get(f'server-secret-{server_id}') or None
+
+    def put(self, server_id, secret):
+        # A failed read raises, so other saved passwords are never overwritten.
+        items = self._read()
+        key = f'server-secret-{server_id}'
+        if secret is None:
+            if key not in items:
+                return
+            del items[key]
+        else:
+            items[key] = secret
+        error = ctypes.POINTER(_Error)()
+        self.lib.secret_password_store_sync(
+            ctypes.byref(self.schema), None, ctypes.c_char_p(self.LABEL),
+            ctypes.c_char_p(json.dumps(items).encode()), None, ctypes.byref(error),
+            ctypes.c_char_p(b'account'), ctypes.c_char_p(self.ACCOUNT), None)
+        self._check(error)
+
+
+def saved_secret(server):
+    try:
+        return Keyring().get(server['id'])
+    except Problem:
+        return None
+
+
+# Building the ssh command ----------------------------------------------------
+
+def real(program):
+    """The system's own program, never Zeravi's shim of the same name."""
+    path = os.pathsep.join(d for d in os.environ.get('PATH', os.defpath).split(os.pathsep)
+                           if d and Path(d).resolve() != SHIMS)
+    found = shutil.which(program, path=path)
+    if not found:
+        raise Problem(f'{program} is not installed.')
+    return found
+
+
+def option(name, value):
+    """An ssh -o option whose value is taken literally."""
+    value = str(value).replace('%', '%%')
+    if re.search(r'[\s"\\]', value):
+        value = '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return ['-o', f'{name}={value}']
+
+
+def split(args):
+    """Split ssh arguments into (options, destination, command)."""
+    options, destination, i = [], None, 0
+    while i < len(args):
+        arg = args[i]
+        if arg == '--':
+            i += 1
+            if destination is None and i < len(args):
+                # After "-- host", ssh takes the rest as the command, untouched.
+                destination = args[i]
+                i += 1
+            break
+        if arg.startswith('-') and arg != '-':
+            options.append(arg)
+            i += 1
+            for at, letter in enumerate(arg[1:], 2):
+                if letter in SSH_VALUE_OPTIONS:
+                    if at == len(arg) and i < len(args):
+                        options.append(args[i])
+                        i += 1
+                    break
+        elif destination is None:
+            destination = arg
+            i += 1
+        else:
+            break
+    return options, destination, args[i:]
+
+
+def jump_chain(server, saved):
+    seen = [server['id']]
+    while server['jump_id']:
+        server = next((s for s in saved if s['id'] == server['jump_id']), None)
+        if server is None:
+            raise Problem('The jump host saved for this server no longer exists.')
+        if server['id'] in seen:
+            raise Problem('The jump hosts of this server point at each other.')
+        seen.append(server['id'])
+
+
+def connection(server, saved, user=None, port=None, prompts=True):
+    """Options and environment that make ssh reach [server] the way the app does."""
+    jump_chain(server, saved)
+    port = port or server['port']
+    own_user = user in (None, server['username'])
+    options = option('User', user or server['username']) + option('Port', port)
+    secret = saved_secret(server) if own_user else None
+    if server['auth_method'] == 'privateKey':
+        if server['key_path']:
+            options += option('IdentityFile', os.path.expanduser(server['key_path']))
+            options += ['-o', 'IdentitiesOnly=yes']
+    else:
+        options += ['-o', 'PubkeyAuthentication=no',
+                    '-o', 'PreferredAuthentications=keyboard-interactive,password']
+    if server['jump_id']:
+        proxy = [str(SELF), 'ssh', '-W', '[%h]:%p', BY_ID + server['jump_id']]
+        options += ['-o', 'ProxyCommand=' + shlex.join(proxy)]
+    trusted = query('SELECT * FROM trusted_hosts WHERE host = ? AND port = ?', server['host'].lower(), port)
+    if trusted:
+        # Accept exactly the key that was approved in the app, and nothing else.
+        kind, fingerprint = trusted[0]['key_type'], trusted[0]['fingerprint']
+        algorithms = 'rsa-sha2-512,rsa-sha2-256' if 'rsa' in kind else kind
+        options += ['-o', f'HostKeyAlgorithms={algorithms}',
+                    '-o', f'KnownHostsCommand="{SELF}" __hostkey {fingerprint} %f %H %t %K',
+                    '-o', 'UserKnownHostsFile=/dev/null', '-o', 'GlobalKnownHostsFile=/dev/null',
+                    '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no']
+    environment = {}
+    if secret:
+        # ssh asks this program instead of the terminal, so the password never
+        # appears in arguments, output or environment variables.
+        environment = {'SSH_ASKPASS': str(ASKPASS), 'SSH_ASKPASS_REQUIRE': 'force',
+                       'ZERAVI_ASKPASS_SERVER': server['id'],
+                       'ZERAVI_NO_PROMPT': '' if prompts else '1'}
+        options += ['-o', 'NumberOfPasswordPrompts=1']
+    elif not prompts:
+        options += ['-o', 'BatchMode=yes']
+    return options, environment
+
+
+def ssh_arguments(args, fuzzy=False, prompts=True):
+    """Turn ssh arguments naming a saved server into (argv, environment)."""
+    options, destination, command = split(args)
+    unchanged = [real('ssh'), *args], {}
+    if destination is None:
+        return unchanged
+    try:
+        saved = servers()
+    except Problem:
+        return unchanged
+    target, user, port = destination, None, None
+    if target.startswith('ssh://'):
+        target = target[6:].rstrip('/')
+        match = re.fullmatch(r'(.*):(\d+)', target)
+        if match:
+            target, port = match[1], int(match[2])
+    if '@' in target:
+        user, target = target.rsplit('@', 1)
+    server = find(target, saved) if fuzzy else exact(target, saved)
+    if server is None:
+        # A plain address also counts when it is a saved server's own.
+        same = [s for s in saved if s['host'].lower() == target.lower()
+                and user in (None, s['username']) and port in (None, s['port'])]
+        server = same[0] if len(same) == 1 else None
+    if server is None:
+        return unchanged
+    quiet = re.search(r'(^|\n)(-o)?\s*batchmode[\s=]+yes', '\n'.join(options), re.IGNORECASE)
+    ours, environment = connection(server, saved, user, port, prompts and not quiet)
+    if quiet and environment:
+        # Batch mode, as in "sftp -b", would also block the saved password. The
+        # helper still never prompts.
+        options = ['-o', 'BatchMode=no', *options]
+    # ssh keeps the first value it sees, so options typed by the user win.
+    return [real('ssh'), *options, *ours, '--', server['host'], *command], environment
+
+
+def replace(argv, environment=None):
+    sys.stdout.flush()
+    os.execve(argv[0], argv, {**os.environ, **(environment or {})})
+
+
+
+# Helpers that ssh itself starts ----------------------------------------------
+
+def askpass(prompt):
+    """Answer ssh's password prompt from the keyring."""
+    # Only for ssh: run by hand, this must not print a password.
+    try:
+        parent = os.path.basename(os.readlink(f'/proc/{os.getppid()}/exe'))
+    except OSError:
+        parent = ''
+    server = exact(BY_ID + os.environ.get('ZERAVI_ASKPASS_SERVER', ''), servers())
+    if parent != 'ssh' or server is None:
+        print('This helper only answers ssh.', file=sys.stderr)
+        return 1
+    wants = r'passphrase for key' if server['auth_method'] == 'privateKey' else r'password:?\s*$'
+    if re.search(wants, prompt, re.IGNORECASE):
+        secret = Keyring().get(server['id'])
+        if secret:
+            print(secret)
+            return 0
+    if os.environ.get('ZERAVI_NO_PROMPT'):
+        return 1
+    # Anything else, such as a one-time code or a new host key, is for a person.
+    try:
+        with open('/dev/tty', 'r+b', buffering=0) as tty:
+            if re.search(r'\(yes/no|code|token|otp', prompt, re.IGNORECASE):
+                tty.write(prompt.encode())
+                answer = tty.readline().decode().rstrip('\n')
+            else:
+                answer = getpass.getpass(prompt)
+    except OSError:
+        return 1
+    print(answer)
+    return 0
+
+
+def host_key(approved, offered, host, kind, key):
+    if approved == offered:
+        print(host, kind, key)
+    elif offered != 'NONE':
+        print(f'zeravi: {host} presented a different key than the one you trusted.\n'
+              f'  trusted {approved}\n  offered {offered}\n'
+              'Someone may be intercepting the connection, or the server was reinstalled. '
+              'If you expected this, choose "Forget host key" in Zeravi.', file=sys.stderr)
+    return 0
+
+
+# Running commands without prompts --------------------------------------------
+
+def batch(server, saved, command):
+    """Like ssh, but never prompts and reuses one connection for five minutes."""
+    ours, environment = connection(server, saved, prompts=False)
+    shared = ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=300',
+              *option('ControlPath', control_path(server))]
+    argv = [real('ssh'), '-T', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15',
+            *shared, *ours, '--', server['host'], *command]
+    return argv, {**os.environ, **environment}
+
+
+def control_path(server):
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    folder = Path(runtime) / 'zeravi' if runtime else Path(f'/tmp/zeravi-{os.getuid()}')
+    folder.mkdir(mode=0o700, exist_ok=True)
+    info = folder.lstat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077 or folder.is_symlink():
+        raise Problem(f'{folder} is not private to you.')
+    parts = [str(data_file()), *(str(server[k]) for k in
+             ('id', 'host', 'port', 'username', 'auth_method', 'key_path', 'jump_id'))]
+    return folder / hashlib.sha256('\0'.join(parts).encode()).hexdigest()[:16]
+
+
+def capture(server, saved, command, timeout=None, data=b''):
+    """Run a command and collect its result."""
+    argv, environment = batch(server, saved, command)
+    started = time.monotonic()
+    # A session of its own keeps ssh away from any terminal the caller has.
+    child = subprocess.Popen(argv, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = child.communicate(data, timeout)
+        code, late = child.returncode, False
+    except subprocess.TimeoutExpired:
+        child.kill()
+        try:
+            out, err = child.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            out, err = b'', b''
+        code, late = None, True
+    return {'exit_code': code, 'timed_out': late, 'seconds': round(time.monotonic() - started, 2),
+            'out': out, 'err': err}
+
+
+def advice(server, error):
+    name = slug(server['name'])
+    if 'Permission denied' in error or 'Too many authentication' in error:
+        return f'No usable saved credential. A person can fix this with: zeravi password {name}'
+    if 'Host key verification failed' in error or 'host key is known' in error:
+        return f'The server is not trusted yet, or its key changed. A person should connect once: zeravi {name}'
+    return ''
+
+
+def shorten(raw, limit=OUTPUT_LIMIT):
+    text = raw.decode(errors='replace')
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f'{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}'
+
+
+def run(args):
+    as_json, timeout = False, None
+    while args and args[0].startswith('--'):
+        flag = args.pop(0)
+        if flag == '--':
+            break
+        if flag == '--json':
+            as_json = True
+        elif flag == '--timeout' or flag.startswith('--timeout='):
+            value = flag.partition('=')[2] or (args.pop(0) if args else '')
+            try:
+                timeout = float(value)
+            except ValueError:
+                raise Problem('--timeout needs a number of seconds.')
+        else:
+            raise Problem(f'Unknown option {flag}. Options go before the server name.')
+    if len(args) < 2:
+        raise Problem('Usage: zeravi run [--json] [--timeout SECONDS] SERVER COMMAND...')
+    saved = servers()
+    server, command = find(args[0], saved), args[1:]
+    if command[0] == '--':
+        command = command[1:]
+    if as_json:
+        data = b'' if sys.stdin is None or sys.stdin.isatty() else piped_input()
+        result = capture(server, saved, command, timeout, data)
+        out, err = shorten(result.pop('out'), 10 ** 9), shorten(result.pop('err'), 10 ** 9)
+        report = {'server': server['name'], **result, 'stdout': out, 'stderr': err}
+        hint = advice(server, err) if result['exit_code'] == 255 else ''
+        if hint:
+            report['hint'] = hint
+        print(json.dumps(report, ensure_ascii=False))
+        return 124 if result['timed_out'] else result['exit_code']
+    argv, environment = batch(server, saved, command)
+    child = subprocess.Popen(argv, env=environment)
+    try:
+        code = child.wait(timeout)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        print(f'zeravi: stopped waiting after {timeout:g} seconds. '
+              'The command may still be running on the server.', file=sys.stderr)
+        return 124
+    except KeyboardInterrupt:
+        child.wait()
+        return 130
+    if code == 255:
+        # ssh already printed the reason; say what to do about it.
+        print('zeravi: could not connect. If this server is new or has no saved password, a person '
+              f'can set it up with: zeravi {slug(server["name"])}, or zeravi password '
+              f'{slug(server["name"])}', file=sys.stderr)
+    return code
+
+
+def piped_input():
+    """Input that was piped in. An open but silent pipe is treated as empty."""
+    import select
+    import stat
+    mode = os.fstat(0).st_mode
+    if stat.S_ISREG(mode) or (stat.S_ISFIFO(mode) and select.select([0], [], [], .2)[0]):
+        return sys.stdin.buffer.read()
+    return b''
+
+
+# MCP: tools for AI agents ----------------------------------------------------
+
+def allowed_ids():
+    rows = query("SELECT value FROM settings WHERE key = 'agent_servers'")
+    try:
+        return set(json.loads(rows[0]['value'])) if rows else set()
+    except (ValueError, TypeError):
+        return set()
+
+
+def log_file():
+    base = os.environ.get('XDG_STATE_HOME', '')
+    root = Path(base) if os.path.isabs(base) else Path.home() / '.local/state'
+    return root / 'zeravi' / 'agents.log'
+
+
+def record(entry):
+    path = log_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+    line = json.dumps({'time': stamp, **entry}, ensure_ascii=False) + '\n'
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'w') as log:
+        log.write(line)
+
+
+def schema(required, **properties):
+    kinds = {str: 'string', int: 'integer'}
+    return {'type': 'object', 'required': required, 'additionalProperties': False,
+            'properties': {name: {'type': kinds[kind], 'description': text}
+                           for name, (kind, text) in properties.items()}}
+
+
+SERVER = (str, 'Server name from list_servers')
+TOOLS = [
+    {'name': 'list_servers', 'description': 'List the servers you may use. Call this first.',
+     'inputSchema': schema([]), 'annotations': {'readOnlyHint': True}},
+    {'name': 'run_command',
+     'description': 'Run a shell command on a server and get its exit code, stdout and stderr. There is no '
+                    'terminal: use non-interactive flags, and sudo -n for root. Each call starts in the home '
+                    'folder, so combine cd with the command. Start long jobs in the background with nohup.',
+     'inputSchema': schema(['server', 'command'], server=SERVER, command=(str, 'Shell command line'),
+                           stdin=(str, 'Text to send to the command'),
+                           timeout_seconds=(int, 'Default 60, at most 3600')),
+     'annotations': {'destructiveHint': True}},
+    {'name': 'read_file', 'description': 'Read a text file on a server.',
+     'inputSchema': schema(['server', 'path'], server=SERVER, path=(str, 'Remote path'),
+                           max_bytes=(int, f'Default and maximum {OUTPUT_LIMIT}')),
+     'annotations': {'readOnlyHint': True}},
+    {'name': 'write_file',
+     'description': 'Create or replace a text file on a server. Keeps the permissions of an existing file.',
+     'inputSchema': schema(['server', 'path', 'content'], server=SERVER, path=(str, 'Remote path'),
+                           content=(str, 'The complete new content')),
+     'annotations': {'destructiveHint': True}},
+    {'name': 'upload', 'description': 'Copy a file or folder from this computer to a server.',
+     'inputSchema': schema(['server', 'local_path', 'remote_path'], server=SERVER,
+                           local_path=(str, 'Path on this computer'), remote_path=(str, 'Remote path')),
+     'annotations': {'destructiveHint': True}},
+    {'name': 'download', 'description': 'Copy a file or folder from a server to this computer.',
+     'inputSchema': schema(['server', 'remote_path', 'local_path'], server=SERVER,
+                           remote_path=(str, 'Remote path'), local_path=(str, 'Path on this computer')),
+     'annotations': {'destructiveHint': True}},
+]
+
+
+def quoted_path(path):
+    if path == '~' or path.startswith('~/'):
+        return '"$HOME"' + shlex.quote(path[1:]) if path != '~' else '"$HOME"'
+    # A leading dash must not be read as an option.
+    return shlex.quote('./' + path if path.startswith('-') else path)
+
+
+def call_tool(name, given):
+    tool = next((t for t in TOOLS if t['name'] == name), None)
+    if tool is None:
+        raise Problem(f'Unknown tool {name}')
+    rules = tool['inputSchema']
+    for key in rules['required']:
+        if key not in given:
+            raise Problem(f'Missing argument: {key}')
+    for key, value in given.items():
+        if key not in rules['properties']:
+            raise Problem(f'Unknown argument: {key}')
+        wanted = str if rules['properties'][key]['type'] == 'string' else int
+        if not isinstance(value, wanted) or isinstance(value, bool):
+            raise Problem(f'{key} must be a {rules["properties"][key]["type"]}')
+    saved = servers()
+    allowed = [s for s in saved if s['id'] in allowed_ids()]
+    if name == 'list_servers':
+        if not allowed:
+            raise Problem('The user has not allowed any server for AI agents yet. They can run this in '
+                          'their own terminal: zeravi agents allow SERVER')
+        return json.dumps([{'name': slug(s['name']), 'group': s['grp'], 'user': s['username']}
+                           for s in allowed], ensure_ascii=False)
+    try:
+        server = find(given['server'], allowed)
+    except Problem:
+        raise Problem(f'"{given["server"]}" is not a server you may use. Call list_servers. The user can '
+                      'allow more in their own terminal: zeravi agents allow SERVER')
+    entry = {'server': server['name'], 'tool': name}
+    entry.update({k: v for k, v in given.items() if k in ('command', 'path', 'local_path', 'remote_path')})
+    if name in ('upload', 'download'):
+        remote = f"{BY_ID}{server['id']}:{given['remote_path']}"
+        local = os.path.abspath(os.path.expanduser(given['local_path']))
+        pair = [local, remote] if name == 'upload' else [remote, local]
+        argv = [real('scp'), '-S', str(SHIMS / 'ssh'), '-r', '-q', '--', *pair]
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=3600,
+                              start_new_session=True, env={**os.environ, 'ZERAVI_BATCH': '1'})
+        record({**entry, 'exit_code': done.returncode})
+        if done.returncode:
+            error = shorten(done.stderr)
+            raise Problem(f'{error.strip()}\n{advice(server, error)}'.strip())
+        return 'Copied.'
+    limit, data = min(max(given.get('timeout_seconds', 60), 1), 3600), b''
+    size = min(max(given.get('max_bytes', OUTPUT_LIMIT), 1), OUTPUT_LIMIT)
+    if name == 'run_command':
+        command, data = given['command'], given.get('stdin', '').encode()
+    elif name == 'read_file':
+        command = f'head -c {size + 1} < {quoted_path(given["path"])}'
+    else:
+        # Written beside the target first, so a dropped connection cannot leave half a file.
+        target, data = quoted_path(given['path']), given['content'].encode()
+        command = (f'f={target}; t=$(mktemp "$f.XXXXXX") && trap \'rm -f "$t"\' EXIT && cat > "$t" && '
+                   f'[ "$(wc -c < "$t")" -eq {len(data)} ] && '
+                   'if [ -e "$f" ]; then cat "$t" > "$f"; else chmod 644 "$t" && mv "$t" "$f"; fi')
+    # POSIX sh, whatever the login shell on the server is.
+    remote = [command] if name == 'run_command' else ['sh -c ' + shlex.quote(command)]
+    result = capture(server, saved, remote, limit, data)
+    record({**entry, 'exit_code': result['exit_code'], 'seconds': result['seconds']})
+    error = shorten(result['err'])
+    if result['exit_code'] == 255:
+        raise Problem('\n'.join(filter(None, [error.strip() or 'Exit code 255', advice(server, error)])))
+    if name == 'run_command':
+        report = {'exit_code': result['exit_code'], 'stdout': shorten(result['out']), 'stderr': error}
+        if result['timed_out']:
+            report['note'] = f'Stopped waiting after {limit} seconds. The command may still be running.'
+        return json.dumps(report, ensure_ascii=False)
+    if result['exit_code'] != 0:
+        raise Problem(error.strip() or 'The server did not finish in time.')
+    if name == 'read_file':
+        text = result['out'][:size].decode(errors='replace')
+        return text + ('\n[... file continues ...]' if len(result['out']) > size else '')
+    return f'Wrote {len(data)} bytes.'
+
+
+def mcp():
+    lock = threading.Lock()
+
+    def send(message):
+        with lock:
+            sys.stdout.write(json.dumps({'jsonrpc': '2.0', **message}, ensure_ascii=False) + '\n')
+            sys.stdout.flush()
+
+    def answer(number, params):
+        try:
+            text, failed = call_tool(params.get('name'), params.get('arguments') or {}), False
+        except Problem as problem:
+            text, failed = str(problem), True
+        except Exception as error:
+            text, failed = f'{type(error).__name__}: {error}', True
+        send({'id': number, 'result': {'content': [{'type': 'text', 'text': text}], 'isError': failed}})
+
+    with concurrent.futures.ThreadPoolExecutor(8) as workers:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+                method, number = message.get('method'), message.get('id')
+                params = message.get('params') or {}
+            except (ValueError, AttributeError):
+                send({'id': None, 'error': {'code': -32700, 'message': 'Invalid JSON'}})
+                continue
+            if number is None or method is None:
+                continue
+            if method == 'initialize':
+                known = ('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
+                asked = params.get('protocolVersion')
+                send({'id': number, 'result': {
+                    'protocolVersion': asked if asked in known else known[-1],
+                    'capabilities': {'tools': {}},
+                    'serverInfo': {'name': 'zeravi', 'version': VERSION},
+                    'instructions': 'Access to the Linux servers the user allowed. Sign-in is handled for you: '
+                                    'never ask for passwords or keys. These are real servers, so check before '
+                                    'you change or delete anything.'}})
+            elif method == 'tools/list':
+                send({'id': number, 'result': {'tools': TOOLS}})
+            elif method == 'tools/call':
+                workers.submit(answer, number, params)
+            elif method == 'ping':
+                send({'id': number, 'result': {}})
+            else:
+                send({'id': number, 'error': {'code': -32601, 'message': f'Unknown method {method}'}})
+    return 0
+
+
+# Everyday commands -----------------------------------------------------------
+
+def show_list(args):
+    saved, allowed = servers(), allowed_ids()
+    names = {s['id']: s['name'] for s in saved}
+    if '--json' in args:
+        print(json.dumps([{
+            'name': slug(s['name']), 'title': s['name'], 'address': address(s), 'group': s['grp'],
+            'sign_in': 'key' if s['auth_method'] == 'privateKey' else 'password',
+            'jump': slug(names.get(s['jump_id'], '')), 'agents_allowed': s['id'] in allowed,
+        } for s in saved], indent=2, ensure_ascii=False))
+        return 0
+    if not saved:
+        print('No saved servers yet. Add one with: zeravi add NAME USER@HOST')
+        return 0
+    rows = [(slug(s['name']), address(s), s['grp'], 'AI allowed' if s['id'] in allowed else '') for s in saved]
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    for row in rows:
+        print('  '.join(cell.ljust(width) for cell, width in zip(row, widths) if width).rstrip())
+    return 0
+
+
+def pick():
+    saved = servers()
+    if not saved:
+        return show_list([])
+    for number, server in enumerate(saved, 1):
+        print(f"{number:>3}  {slug(server['name']):<24} {address(server)}")
+    try:
+        choice = input('Server (number or name, Enter to cancel): ').strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 130
+    if not choice:
+        return 0
+    if choice.isdecimal() and 1 <= int(choice) <= len(saved):
+        choice = BY_ID + saved[int(choice) - 1]['id']
+    replace(*ssh_arguments([choice], fuzzy=True))
+
+
+def with_program(args):
+    if not args:
+        raise Problem('Usage: zeravi with PROGRAM ARGUMENTS...')
+    program, rest = os.path.basename(args[0]), args[1:]
+    if program in ('scp', 'sftp'):
+        # These call a fixed path to ssh unless told otherwise.
+        rest = ['-S', str(SHIMS / 'ssh'), *rest]
+    elif program == 'ssh':
+        replace(*ssh_arguments(rest))
+    path = os.pathsep.join([str(SHIMS), os.environ.get('PATH', os.defpath)])
+    replace([real(args[0]), *rest], {'PATH': path})
+
+
+def disconnect(args):
+    saved = servers()
+    for server in [find(name, saved) for name in args] or saved:
+        path = control_path(server)
+        if path.exists():
+            subprocess.run([real('ssh'), *option('ControlPath', path), '-O', 'exit', '--', server['host']],
+                           capture_output=True)
+            print('Closed', server['name'])
+    return 0
+
+
+def add(args):
+    key, jump, group, plain = '', '', '', []
+    while args:
+        arg = args.pop(0)
+        if arg in ('-i', '--jump', '--group'):
+            if not args:
+                raise Problem(f'{arg} needs a value.')
+            value = args.pop(0)
+            if arg == '-i':
+                key = os.path.abspath(os.path.expanduser(value))
+            elif arg == '--jump':
+                jump = find(value)['id']
+            else:
+                group = value
+        else:
+            plain.append(arg)
+    match = len(plain) == 2 and re.fullmatch(r'([^@\s]+)@(\[[^\]]+\]|[^:\s]+)(?::(\d{1,5}))?', plain[1])
+    if not match or plain[0].startswith('-') or not plain[0].strip():
+        raise Problem('Usage: zeravi add NAME USER@HOST[:PORT] [-i KEY] [--jump SERVER] [--group GROUP]\n'
+                      'Without -i the server uses a password.')
+    name, port = plain[0].strip(), int(match[3] or 22)
+    if not 1 <= port <= 65535:
+        raise Problem('The port must be between 1 and 65535.')
+    if key and not os.path.isfile(key):
+        raise Problem(f'There is no key file at {key}')
+    if exact(name, servers()):
+        raise Problem(f'A server called "{name}" already exists.')
+    execute("INSERT INTO connections (id, name, host, username, port, auth_method, key_path, vscode_alias, "
+            "grp, jump_id) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
+            str(time.time_ns() // 1000), name, match[2].strip('[]'), match[1], port,
+            'privateKey' if key else 'password', key, group, jump)
+    print(f'Saved. Connect with: zeravi {slug(name)}')
+    if not key:
+        print(f'Save its password with: zeravi password {slug(name)}')
+    print('If the Zeravi window is open, restart it to see the new server.')
+    return 0
+
+
+def password(args):
+    names = [a for a in args if a != '--forget']
+    if len(names) != 1:
+        raise Problem('Usage: zeravi password SERVER [--forget]')
+    saved = servers()
+    server, keyring = find(names[0], saved), Keyring()
+    if '--forget' in args:
+        keyring.put(server['id'], None)
+        disconnect([server['name']])
+        print('Forgotten.')
+        return 0
+    if not sys.stdin.isatty():
+        raise Problem('A person has to type the password, in their own terminal.')
+    before = keyring.get(server['id'])
+    what = 'Key passphrase' if server['auth_method'] == 'privateKey' else 'Password'
+    secret = getpass.getpass(f"{what} for {address(server)}: ")
+    if not secret:
+        return 1
+    keyring.put(server['id'], secret)
+    disconnect([server['name']])
+    result = capture(server, saved, ['true'], 30)
+    error = result['err'].decode(errors='replace')
+    if 'Permission denied' in error:
+        keyring.put(server['id'], before)
+        raise Problem('The server refused it, so it was not saved.')
+    if result['exit_code'] == 255 or result['timed_out']:
+        print(f'Saved, but not checked: {error.strip() or "no answer from the server"}\n{advice(server, error)}')
+    else:
+        print('Checked and saved in your keyring.')
+    return 0
+
+
+def agents(args):
+    saved, allowed = servers(), allowed_ids()
+    action = args[0] if args else ''
+    if action in ('allow', 'deny') and len(args) > 1:
+        if action == 'allow' and not sys.stdin.isatty():
+            raise Problem('Only a person can allow servers. Run this in your own terminal.')
+        chosen = {s['id'] for s in (saved if args[1] == '--all' else [find(n, saved) for n in args[1:]])}
+        allowed = (allowed | chosen) if action == 'allow' else (allowed - chosen)
+        execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('agent_servers', ?)",
+                json.dumps(sorted(allowed)))
+        if action == 'deny':
+            disconnect([s['name'] for s in saved if s['id'] in chosen])
+    elif action == 'log':
+        path = log_file()
+        for line in path.read_text().splitlines()[-50:] if path.exists() else []:
+            entry = json.loads(line)
+            what = entry.get('command') or ' '.join(filter(None, (
+                entry.get('path'), entry.get('local_path'), entry.get('remote_path'))))
+            print(entry['time'][:19].replace('T', ' '), entry['server'], entry['tool'],
+                  f"exit {entry.get('exit_code')}", what.replace('\n', ' '))
+        return 0
+    elif action:
+        raise Problem('Usage: zeravi agents [allow|deny SERVER...|--all] [log]')
+    names = [slug(s['name']) for s in saved if s['id'] in allowed]
+    print('AI agents may use: ' + (', '.join(names) or 'no servers yet'))
+    if not action:
+        print('\nChange it:    zeravi agents allow SERVER   (or deny)\n'
+              'See its use:  zeravi agents log\n'
+              'Claude Code:  claude mcp add --scope user zeravi -- zeravi mcp\n'
+              'Other agents: add an MCP server with the command "zeravi" and the argument "mcp"\n\n'
+              'This list covers MCP. An agent that can use your own shell can also call\n'
+              '"zeravi run", just as it could call ssh.')
+    return 0
+
+
+BASH_COMPLETION = r'''_zeravi() {
+  local cur=${COMP_WORDS[COMP_CWORD]} names
+  COMPREPLY=()
+  if ((COMP_CWORD == 1)); then
+    names=$(zeravi __names 2>/dev/null; echo "%s")
+  elif ((COMP_CWORD == 2)) && [[ ${COMP_WORDS[1]} == @(run|ssh|disconnect|password|sftp) ]]; then
+    names=$(zeravi __names 2>/dev/null)
+  elif [[ ${COMP_WORDS[1]} == agents ]]; then
+    ((COMP_CWORD == 2)) && names="allow deny log" || names=$(zeravi __names 2>/dev/null)
+  elif [[ ${COMP_WORDS[1]} == @(scp|rsync) && $cur != */* && $cur != .* ]]; then
+    names=$(zeravi __names 2>/dev/null | sed 's/$/:/')
+    compopt -o nospace -o default
+  else
+    compopt -o default
+    return
+  fi
+  COMPREPLY=($(compgen -W "$names" -- "$cur"))
+}
+complete -F _zeravi zeravi
+''' % ' '.join(COMMANDS)
+
+
+def completion(args):
+    if args == ['zsh']:
+        print('autoload -Uz bashcompinit && bashcompinit')
+    elif args != ['bash']:
+        raise Problem('Usage: zeravi completion bash|zsh')
+    print(BASH_COMPLETION, end='')
+    return 0
+
+
+def open_app(args):
+    window = SELF.parent.parent / 'zeravi'
+    if not os.access(window, os.X_OK) or window.is_dir():
+        raise Problem('The Zeravi window is not installed beside this command.')
+    subprocess.Popen([str(window), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return 0
+
+
+def main():
+    name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+    if name == 'zeravi-askpass':
+        return askpass(args[0] if args else '')
+    if name == 'ssh':
+        replace(*ssh_arguments(args, prompts=not os.environ.get('ZERAVI_BATCH')))
+    if not args:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            return pick()
+        print(HELP, end='')
+        return 0
+    first, rest = args[0], args[1:]
+    if first in ('help', '-h', '--help'):
+        print(HELP, end='')
+        return 0
+    if first in ('-V', '--version'):
+        print('zeravi', VERSION)
+        return 0
+    if first == '__hostkey' and len(rest) == 5:
+        return host_key(*rest)
+    if first == '__names':
+        print('\n'.join(slug(s['name']) for s in servers()))
+        return 0
+    if first == 'ssh':
+        replace(*ssh_arguments(rest, prompts=not os.environ.get('ZERAVI_BATCH')))
+    if first in ('scp', 'sftp', 'rsync'):
+        return with_program(args)
+    actions = {'list': show_list, 'run': run, 'with': with_program, 'disconnect': disconnect, 'add': add,
+               'password': password, 'agents': agents, 'mcp': lambda _: mcp(),
+               'completion': completion, 'app': open_app}
+    if first in actions:
+        return actions[first](rest)
+    # Everything else is ssh with a friendlier way to name the server.
+    replace(*ssh_arguments(args, fuzzy=True))
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Problem as problem:
+        print(f'zeravi: {problem}', file=sys.stderr)
+        sys.exit(2)
+    except BrokenPipeError:
+        os._exit(141)
+    except KeyboardInterrupt:
+        sys.exit(130)

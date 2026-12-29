@@ -63,3 +63,6 @@ app.*.map.json
 *.sqlite3-shm
 .venv/
 __pycache__/
+
+# Python
+__pycache__/

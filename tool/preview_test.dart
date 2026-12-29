@@ -227,7 +227,6 @@ volumes:
         await tester.tap(find.text('README.md'));
         await shot('files');
         await tester.tap(find.text('docker-compose.yml'));
-        await tick(1);
         await tester.tap(find.text('docker-compose.yml'));
         await until(() => session.activeDocument != null, 'editor');
         model.setPrefs((prefs) {

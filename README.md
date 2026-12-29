@@ -39,6 +39,21 @@ nothing has to be installed on the server.
 
 ![Editing a file next to a terminal](docs/images/editor.png)
 
+## In the terminal
+
+The `zeravi` command uses the same saved servers, keys, passwords and jump hosts:
+
+```sh
+zeravi                                  # pick a server
+zeravi web                              # open a shell
+zeravi web systemctl status caddy       # run a command
+zeravi web -L 5432:localhost:5432 -N    # any ssh option works
+zeravi scp backup.sql web:/tmp/         # also sftp, rsync, git, sshfs
+```
+
+AI agents can use the servers you choose, without seeing a password or key.
+See [Terminal and AI agents](docs/TERMINAL.md).
+
 ## Shortcuts
 
 | Shortcut | Action |
@@ -73,6 +88,7 @@ To install it, see [packaging](docs/PACKAGING.md).
 ```sh
 flutter analyze
 flutter test
+python3 test/cli_test.py
 ```
 
 The SSH tests need a server. `tool/test_ssh_server.py` starts one on the loopback

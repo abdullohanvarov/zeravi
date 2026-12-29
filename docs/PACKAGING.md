@@ -13,7 +13,7 @@ python3 tool/build_deb.py
 ```
 
 This runs the Flutter release build and writes the package and SHA256 checksum
-to `build/packages/`. Version `1.0.0+1` becomes Debian version `1.0.0-1`.
+to `build/packages/`. Version `1.1.0+1` becomes Debian version `1.1.0-1`.
 
 To package a release bundle that has already been built and checked:
 
@@ -34,12 +34,13 @@ an older target distribution rather than weakening those requirements by hand.
 For the amd64 package:
 
 ```sh
-sudo apt install ./build/packages/zeravi_1.0.0-1_amd64.deb
+sudo apt install ./build/packages/zeravi_1.1.0-1_amd64.deb
 ```
 
-Search the applications menu for **Zeravi**, or run `zeravi` from a terminal.
+Search the applications menu for **Zeravi**, or run `zeravi app`. The `zeravi`
+command itself works in the terminal, see [Terminal and AI agents](TERMINAL.md).
 The executable, Flutter engine, native plugins and SQLite library are installed
-under `/opt/zeravi`. A launcher is installed at `/usr/bin/zeravi`, with a desktop
+under `/opt/zeravi`. The command is linked at `/usr/bin/zeravi`, with a desktop
 entry and scalable application icon in the standard system locations.
 
 ## Install for one user, without root
@@ -49,8 +50,8 @@ flutter build linux --release
 python3 tool/install_user.py
 ```
 
-This copies the release bundle to `~/.local/opt/zeravi`, links it as
-`~/.local/bin/zeravi` and adds a menu entry. Run it again to update. Remove it with
+This copies the release bundle to `~/.local/opt/zeravi`, links the
+command as `~/.local/bin/zeravi` and adds a menu entry and bash completion. Run it again to update. Remove it with
 `python3 tool/install_user.py --remove`.
 
 ## Verify and remove

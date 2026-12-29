@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import signal
 import struct
 import sys
 import tempfile
@@ -100,10 +101,29 @@ def sandbox(remote, *command):
 async def execute(remote, process):
     child = await asyncio.create_subprocess_exec(
         *sandbox(remote, 'sh', '-c', process.command),
-        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    out, err = await child.communicate()
-    process.stdout.write(out)
-    process.stderr.write(err)
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+    async def feed():
+        try:
+            while data := await process.stdin.read(65536):
+                child.stdin.write(data)
+                await child.stdin.drain()
+        except (OSError, asyncssh.Error):
+            pass
+        child.stdin.close()
+
+    async def pump(source, target):
+        while data := await source.read(65536):
+            target.write(data)
+            await target.drain()
+
+    feeding = asyncio.create_task(feed())
+    try:
+        await asyncio.gather(pump(child.stdout, process.stdout), pump(child.stderr, process.stderr))
+        await child.wait()
+    except (OSError, asyncssh.Error):
+        child.kill()
+    feeding.cancel()
     process.exit(child.returncode)
 
 
@@ -150,7 +170,7 @@ async def interactive(remote, process):
     feeding.cancel()
     loop.remove_reader(master)
     os.close(master)
-    process.exit(0)
+    process.exit(max(child.returncode, 0))
 
 
 async def main():
@@ -180,20 +200,30 @@ async def main():
             def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
                 return dest_host in ('127.0.0.1', 'localhost')
 
+        class Files(asyncssh.SFTPServer):
+            def __init__(self, channel):
+                super().__init__(channel, chroot=str(remote))
+
+            def exit(self):
+                # scp treats a missing exit status as a failure.
+                self.channel.exit(0)
+
         async def handle(process):
             await (execute if process.command else interactive)(remote, process)
 
         server = await asyncssh.create_server(
             Server, '127.0.0.1', port, server_host_keys=[host_key],
             process_factory=handle, encoding=None,
-            sftp_factory=lambda channel: asyncssh.SFTPServer(channel, chroot=str(remote)))
+            sftp_factory=Files)
         fixture = root / 'fixture.json'
         fixture.write_text(json.dumps({
             'port': server.get_port(), 'keyPath': str(key_path), 'lockedKeyPath': str(locked_path),
             'root': str(remote), 'fingerprint': host_key.get_fingerprint()}))
         print(str(fixture), flush=True)
+        stop = asyncio.Event()
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
         try:
-            await asyncio.Future()
+            await stop.wait()
         finally:
             server.close()
 

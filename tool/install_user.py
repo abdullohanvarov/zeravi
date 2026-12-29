@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
 APP = Path.home() / '.local/opt/zeravi'
 LINK = Path.home() / '.local/bin/zeravi'
+COMPLETION = DATA / 'bash-completion/completions/zeravi'
 ICON = DATA / 'icons/hicolor/scalable/apps/zeravi.svg'
 
 
@@ -24,7 +25,7 @@ def refresh(entry_path):
 def remove(entry_path):
     if APP.exists():
         shutil.rmtree(APP)
-    for path in (LINK, entry_path, ICON):
+    for path in (LINK, COMPLETION, entry_path, ICON):
         path.unlink(missing_ok=True)
     refresh(entry_path)
     print('Removed Zeravi. Saved servers and settings were kept in', DATA / 'com.example.zeravi')
@@ -43,16 +44,19 @@ def install(entry_path, icon):
         shutil.rmtree(fresh)
     APP.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(bundle, fresh)
+    shutil.copytree(ROOT / 'cli', fresh / 'cli', symlinks=True, ignore=shutil.ignore_patterns('__pycache__'))
     if APP.exists():
         shutil.rmtree(APP)
     fresh.rename(APP)
     LINK.parent.mkdir(parents=True, exist_ok=True)
     LINK.unlink(missing_ok=True)
-    LINK.symlink_to(APP / 'zeravi')
+    LINK.symlink_to(APP / 'cli/zeravi')
+    COMPLETION.parent.mkdir(parents=True, exist_ok=True)
+    COMPLETION.write_text(subprocess.run([str(LINK), 'completion', 'bash'], check=True, text=True, capture_output=True).stdout)
     ICON.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / 'packaging/linux/zeravi.svg', ICON)
     entry = (ROOT / 'packaging/linux/com.example.zeravi.desktop').read_text()
-    entry = entry.replace('/usr/bin/zeravi', str(APP / 'zeravi')).replace('Icon=zeravi', f'Icon={icon}')
+    entry = entry.replace('/opt/zeravi/zeravi', str(APP / 'zeravi')).replace('Icon=zeravi', f'Icon={icon}')
     entry_path.parent.mkdir(parents=True, exist_ok=True)
     entry_path.unlink(missing_ok=True)
     entry_path.write_text(entry)

@@ -14,6 +14,7 @@ backend and no agent on the server.
 | `lib/services/file_transfer.dart` | Recursive copies with preflight and staging |
 | `lib/services/credentials.dart` | System keyring access |
 | `lib/state` | `AppModel`, one `ServerSession` per open server, terminals, transfer queue |
+| `cli/zeravi` | Terminal command and MCP server. Python 3 standard library only |
 | `lib/ui` | Widgets. `kit.dart` is the single Material import, `theme.dart` holds the colours |
 
 State lives in `ChangeNotifier`s. A `ServerSession` outlives its connection, so tabs,
@@ -30,6 +31,13 @@ it testable without a window.
   database holds key file paths, never key contents.
 - Every remote path or name is quoted before it reaches a shell command.
 - Tunnels listen on the loopback interface only.
+
+## Terminal command
+
+`cli/zeravi` reads the same database and keyring item as the app and starts the system's
+OpenSSH programs. `cli/shims/ssh` points back at it, so scp, rsync and git resolve saved
+names too. Host keys approved in the app are enforced through `KnownHostsCommand`.
+Saved passwords travel only from the keyring to `ssh`, through `SSH_ASKPASS`.
 
 ## Files
 
