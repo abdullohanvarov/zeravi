@@ -16,6 +16,9 @@ ICON = DATA / 'icons/hicolor/scalable/apps/zeravi.svg'
 def refresh(entry_path):
     if shutil.which('update-desktop-database'):
         subprocess.run(['update-desktop-database', str(entry_path.parent)], check=False)
+    # KDE only notices added or removed files, so a rewritten entry stays cached.
+    if shutil.which('kbuildsycoca6'):
+        subprocess.run(['kbuildsycoca6'], check=False, stderr=subprocess.DEVNULL)
 
 
 def remove(entry_path):
@@ -51,6 +54,7 @@ def install(entry_path, icon):
     entry = (ROOT / 'packaging/linux/com.example.zeravi.desktop').read_text()
     entry = entry.replace('/usr/bin/zeravi', str(APP / 'zeravi')).replace('Icon=zeravi', f'Icon={icon}')
     entry_path.parent.mkdir(parents=True, exist_ok=True)
+    entry_path.unlink(missing_ok=True)
     entry_path.write_text(entry)
     refresh(entry_path)
     print('Installed Zeravi in', APP)
