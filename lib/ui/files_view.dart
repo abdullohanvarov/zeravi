@@ -1032,7 +1032,7 @@ class FilesViewState extends State<FilesView> {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             decoration: BoxDecoration(
               color: chosen ? z.accent.withValues(alpha: .15) : null,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(5),
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,

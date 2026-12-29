@@ -10,7 +10,7 @@ import 'app_store.dart';
 
 enum FileSort { name, size, modified, type }
 
-enum Accent { mint, blue, amber, violet }
+enum Accent { glaze, blue, gold, violet }
 
 class Preferences {
   Preferences();
@@ -33,7 +33,7 @@ class Preferences {
       editorFont = 13;
   int pollSeconds = 5;
   ThemeMode theme = ThemeMode.dark;
-  Accent accent = Accent.mint;
+  Accent accent = Accent.glaze;
 
   factory Preferences.load(AppStore store) {
     final result = Preferences();
@@ -58,7 +58,7 @@ class Preferences {
 
     return result
       ..sort = FileSort.values.asNameMap()[map['sort']] ?? FileSort.name
-      ..accent = Accent.values.asNameMap()[map['accent']] ?? Accent.mint
+      ..accent = Accent.values.asNameMap()[map['accent']] ?? Accent.glaze
       ..descending = flag('descending', false)
       ..showHidden = flag('showHidden', false)
       ..foldersFirst = flag('foldersFirst', true)

@@ -74,7 +74,7 @@ class Pill extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(
       color: color.withValues(alpha: .14),
-      borderRadius: BorderRadius.circular(5),
+      borderRadius: BorderRadius.circular(4),
     ),
     child: Text(
       text,
@@ -99,7 +99,7 @@ class Panel extends StatelessWidget {
     decoration: BoxDecoration(
       color: context.z.surface,
       border: Border.all(color: context.z.line),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(6),
     ),
     child: child,
   );
@@ -339,7 +339,8 @@ class _SparkPainter extends CustomPainter {
         }
         segments.last.add(
           Offset(
-            (capacity - values.length + i) / (capacity - 1) * size.width,
+            // Room for the dot on the newest reading.
+            (capacity - values.length + i) / (capacity - 1) * (size.width - 5),
             size.height * (1 - (value / top).clamp(0, 1)),
           ),
         );

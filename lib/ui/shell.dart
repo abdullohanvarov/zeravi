@@ -10,6 +10,7 @@ import 'command_palette.dart';
 import 'connection_dialog.dart';
 import 'home.dart';
 import 'kit.dart';
+import 'logo.dart';
 import 'session_view.dart';
 import 'settings_dialog.dart';
 import 'snippets.dart';
@@ -249,7 +250,7 @@ class ShellState extends State<Shell> implements AppPrompts {
       if (session != null)
         for (final snippet in model.store.snippets(session.connection.id))
           Command(
-            Icons.bolt,
+            Icons.data_object,
             'Run: ${snippet.title}',
             () => current?.runSnippet(snippet),
             detail: snippet.command.replaceAll('\n', ' ⏎ '),
@@ -261,7 +262,7 @@ class ShellState extends State<Shell> implements AppPrompts {
         importConnections,
       ),
       Command(Icons.home_outlined, 'All servers', () => model.show(null)),
-      Command(Icons.bolt, 'Manage snippets', openSnippets),
+      Command(Icons.data_object, 'Manage snippets', openSnippets),
       Command(
         Icons.swap_vert,
         'Show transfers',
@@ -309,52 +310,42 @@ class ShellState extends State<Shell> implements AppPrompts {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: model,
     builder: (context, _) {
-      final z = context.z;
-      final collapsed =
-          model.prefs.sidebarCollapsed ||
-          MediaQuery.sizeOf(context).width < 820;
       return CallbackShortcuts(
         bindings: shortcuts,
         child: Focus(
           autofocus: true,
           child: Scaffold(
-            body: Row(
+            body: Column(
               children: [
-                SizedBox(
-                  width: collapsed ? 56 : 236,
-                  child: Material(
-                    color: z.surface,
-                    child: collapsed ? _rail() : _sidebar(),
-                  ),
-                ),
-                VerticalDivider(width: 1, color: z.line),
+                _topBar(),
                 Expanded(
-                  child: Column(
+                  child: Stack(
                     children: [
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            Positioned.fill(child: _content()),
-                            if (showTransfers)
-                              Positioned(
-                                right: 12,
-                                bottom: 12,
-                                child: TransfersPanel(
-                                  queue: model.transfers,
-                                  onClose: () =>
-                                      setState(() => showTransfers = false),
-                                ),
-                              ),
-                          ],
+                      Positioned.fill(child: _content()),
+                      if (showTransfers)
+                        Positioned(
+                          right: 12,
+                          bottom: 12,
+                          child: TransfersPanel(
+                            queue: model.transfers,
+                            onClose: () =>
+                                setState(() => showTransfers = false),
+                          ),
                         ),
-                      ),
-                      _StatusBar(
-                        model: model,
-                        onTransfers: () =>
-                            setState(() => showTransfers = !showTransfers),
-                      ),
                     ],
                   ),
+                ),
+                // The server list needs no status, unless something is copying.
+                ListenableBuilder(
+                  listenable: model.transfers,
+                  builder: (context, _) =>
+                      model.active == null && model.transfers.current == null
+                      ? const SizedBox()
+                      : _StatusBar(
+                          model: model,
+                          onTransfers: () =>
+                              setState(() => showTransfers = !showTransfers),
+                        ),
                 ),
               ],
             ),
@@ -390,346 +381,236 @@ class ShellState extends State<Shell> implements AppPrompts {
             onPalette: openPalette,
             onDisconnect: () => disconnect(entry.value),
             onMessage: message,
-            onSnippets: openSnippets,
           ),
         ),
     ],
   );
 
-  Color _statusColor(ServerConnection connection) {
-    final z = context.z;
-    return switch (model.sessions[connection.id]?.status) {
-      SessionStatus.connected => z.good,
-      SessionStatus.reconnecting || SessionStatus.connecting => z.warn,
-      SessionStatus.disconnected => z.bad,
-      null => z.muted,
-    };
-  }
-
-  Widget _status(ServerConnection connection) =>
-      model.isConnecting(connection.id)
-      ? const SizedBox(
-          width: 10,
-          height: 10,
-          child: CircularProgressIndicator(strokeWidth: 1.6),
-        )
-      : StatusDot(
-          _statusColor(connection),
-          hollow: !model.sessions.containsKey(connection.id),
-        );
-
-  Widget _logo() => Container(
-    width: 26,
-    height: 26,
-    decoration: BoxDecoration(
-      color: context.z.accent,
-      borderRadius: BorderRadius.circular(7),
-    ),
-    child: Icon(Icons.bolt_rounded, size: 18, color: context.z.onAccent),
-  );
-
-  Widget _sidebar() {
-    final z = context.z;
-    final groups = <String, List<ServerConnection>>{};
-    for (final connection in model.connections) {
-      (groups[connection.group] ??= []).add(connection);
-    }
-    final names = groups.keys.toList()
-      ..sort(
-        (a, b) => a.isEmpty
-            ? -1
-            : b.isEmpty
-            ? 1
-            : a.toLowerCase().compareTo(b.toLowerCase()),
-      );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 48,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 14, right: 8),
-            child: Row(
-              children: [
-                _logo(),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Zeravi',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                Act(
-                  Icons.view_sidebar_outlined,
-                  'Collapse sidebar (Ctrl+B)',
-                  () =>
-                      model.setPrefs((prefs) => prefs.sidebarCollapsed = true),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-          child: OutlinedButton(
-            onPressed: openPalette,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              foregroundColor: z.muted,
-              backgroundColor: z.canvas,
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.search, size: 16),
-                SizedBox(width: 8),
-                Expanded(child: Text('Go to anything', maxLines: 1)),
-                Text('Ctrl+K', style: TextStyle(fontSize: 12)),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: _SideRow(
-            selected: model.active == null,
-            onTap: () => model.show(null),
-            leading: Icon(Icons.dns_outlined, size: 16, color: z.muted),
-            title: 'All servers',
-            trailing: Act(Icons.add, 'Add server', editConnection),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            children: [
-              for (final name in names) ...[
-                if (name.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 5),
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: z.muted,
-                      ),
-                    ),
-                  ),
-                for (final connection in groups[name]!)
-                  _SideRow(
-                    key: ValueKey('server-${connection.id}'),
-                    selected: connection.id == model.activeId,
-                    onTap: () => model.connect(connection),
-                    onMenu: (position) => serverMenu(connection, position),
-                    leading: SizedBox(
-                      width: 16,
-                      child: Center(child: _status(connection)),
-                    ),
-                    title: connection.name,
-                    subtitle: connection.host,
-                    trailing: connection.label == ServerLabel.none
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: Icon(
-                              Icons.sell,
-                              size: 13,
-                              color: z.label(connection.label),
-                            ),
-                          ),
-                  ),
-              ],
-            ],
-          ),
-        ),
-        const Divider(),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              Act(Icons.settings_outlined, 'Settings (Ctrl+,)', openSettings),
-              Act(Icons.bolt, 'Snippets', openSnippets),
-              Act(
-                Icons.swap_vert,
-                'Transfers',
-                () => setState(() => showTransfers = !showTransfers),
-                selected: showTransfers,
-              ),
-              const Spacer(),
-              Act(Icons.contrast, 'Toggle light / dark theme', toggleTheme),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _rail() => Column(
-    children: [
-      SizedBox(height: 48, child: Center(child: _logo())),
-      Act(
-        Icons.view_sidebar_outlined,
-        'Expand sidebar (Ctrl+B)',
-        () => model.setPrefs((prefs) => prefs.sidebarCollapsed = false),
-      ),
-      Act(Icons.search, 'Go to anything (Ctrl+K)', openPalette),
-      Act(
-        Icons.dns_outlined,
-        'All servers',
-        () => model.show(null),
-        selected: model.active == null,
-      ),
-      Act(Icons.add, 'Add server', editConnection),
-      const SizedBox(height: 8),
-      const Divider(indent: 12, endIndent: 12),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 9),
+  /// Open servers are tabs here; every saved server is listed on the first one.
+  Widget _topBar() {
+    final page = context.z;
+    final wide = MediaQuery.sizeOf(context).width >= 980;
+    return Theme(
+      data: frameTheme,
+      child: Container(
+        height: 46,
+        color: ZColors.frame.surface,
+        padding: const EdgeInsets.only(left: 8, right: 8),
+        child: Row(
           children: [
-            for (final connection in model.connections)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Tooltip(
-                  message: '${connection.name}\n${connection.address}',
-                  child: GestureDetector(
-                    onTap: () => model.connect(connection),
-                    onSecondaryTapUp: (details) =>
-                        serverMenu(connection, details.globalPosition),
-                    child: Container(
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: connection.id == model.activeId
-                            ? context.z.accent.withValues(alpha: .16)
-                            : context.z.raised,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Stack(
-                        children: [
-                          Center(
-                            child: Text(
-                              connection.name.characters.take(2).toString(),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 4,
-                            top: 4,
-                            child: _status(connection),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-      Act(Icons.settings_outlined, 'Settings (Ctrl+,)', openSettings),
-      const SizedBox(height: 8),
-    ],
-  );
-}
-
-class _SideRow extends StatefulWidget {
-  const _SideRow({
-    super.key,
-    required this.selected,
-    required this.onTap,
-    required this.leading,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-    this.onMenu,
-  });
-  final bool selected;
-  final VoidCallback onTap;
-  final ValueChanged<Offset>? onMenu;
-  final Widget leading;
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-  @override
-  State<_SideRow> createState() => _SideRowState();
-}
-
-class _SideRowState extends State<_SideRow> {
-  bool hover = false;
-  @override
-  Widget build(BuildContext context) {
-    final z = context.z;
-    return MouseRegion(
-      onEnter: (_) => setState(() => hover = true),
-      onExit: (_) => setState(() => hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onSecondaryTapUp: widget.onMenu == null
-            ? null
-            : (details) => widget.onMenu!(details.globalPosition),
-        child: Container(
-          height: widget.subtitle == null ? 34 : 44,
-          padding: const EdgeInsets.only(left: 8, right: 2),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            color: widget.selected
-                ? z.accent.withValues(alpha: .13)
-                : hover
-                ? z.raised
-                : null,
-          ),
-          child: Row(
-            children: [
-              widget.leading,
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
                   children: [
-                    Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        height: 1.3,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    _TopTab(
+                      // The page below this tab starts with the lapis banner.
+                      page: ZColors.frame,
+                      selected: model.active == null,
+                      tooltip: 'All servers',
+                      leading: const ZLogo(size: 26),
+                      title: 'Servers',
+                      onTap: () => model.show(null),
                     ),
-                    if (widget.subtitle != null)
-                      Text(
-                        widget.subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.3,
-                          color: z.muted,
-                        ),
+                    for (final session in model.sessions.values)
+                      _TopTab(
+                        key: ValueKey('tab-${session.connection.id}'),
+                        page: page,
+                        selected: session.connection.id == model.activeId,
+                        tooltip: session.connection.address,
+                        leading: _SessionDot(session),
+                        title: session.connection.name,
+                        stripe: session.connection.label == ServerLabel.none
+                            ? null
+                            : (session.connection.id == model.activeId
+                                      ? page
+                                      : ZColors.frame)
+                                  .label(session.connection.label),
+                        onTap: () => model.show(session.connection.id),
+                        onMenu: (position) =>
+                            serverMenu(session.connection, position),
+                        onClose: () => disconnect(session),
                       ),
                   ],
                 ),
               ),
-              if (hover && widget.onMenu != null)
-                Builder(
-                  builder: (context) =>
-                      Act(Icons.more_horiz, 'Server actions', () {
-                        final box = context.findRenderObject()! as RenderBox;
-                        widget.onMenu!(
-                          box.localToGlobal(box.size.bottomLeft(Offset.zero)),
-                        );
-                      }),
-                )
-              else
-                ?widget.trailing,
-            ],
+            ),
+            const SizedBox(width: 8),
+            if (wide)
+              Builder(
+                builder: (context) => OutlinedButton(
+                  onPressed: openPalette,
+                  style: OutlinedButton.styleFrom(
+                    fixedSize: const Size(216, 30),
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: context.z.muted,
+                    backgroundColor: context.z.canvas,
+                    side: BorderSide.none,
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.search, size: 16),
+                      SizedBox(width: 8),
+                      Expanded(child: Text('Go to anything', maxLines: 1)),
+                      Text('Ctrl+K', style: TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+              )
+            else
+              Act(Icons.search, 'Go to anything (Ctrl+K)', openPalette),
+            const SizedBox(width: 6),
+            Act(Icons.data_object, 'Snippets', openSnippets),
+            Act(
+              Icons.swap_vert,
+              'Transfers',
+              () => setState(() => showTransfers = !showTransfers),
+              selected: showTransfers,
+            ),
+            Act(Icons.contrast, 'Toggle light / dark theme', toggleTheme),
+            Act(Icons.settings_outlined, 'Settings (Ctrl+,)', openSettings),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionDot extends StatelessWidget {
+  const _SessionDot(this.session);
+  final ServerSession session;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => StatusDot(switch (session.status) {
+      SessionStatus.connected => context.z.good,
+      SessionStatus.reconnecting || SessionStatus.connecting => context.z.warn,
+      SessionStatus.disconnected => context.z.bad,
+    }),
+  );
+}
+
+/// A tab on the lapis bar. The selected one takes the colours of the [page]
+/// below, so the two read as one sheet.
+class _TopTab extends StatefulWidget {
+  const _TopTab({
+    super.key,
+    required this.page,
+    required this.selected,
+    required this.tooltip,
+    required this.leading,
+    required this.title,
+    required this.onTap,
+    this.stripe,
+    this.onMenu,
+    this.onClose,
+  });
+  final ZColors page;
+  final bool selected;
+  final String tooltip, title;
+  final Widget leading;
+  final Color? stripe;
+  final VoidCallback onTap;
+  final ValueChanged<Offset>? onMenu;
+  final VoidCallback? onClose;
+  @override
+  State<_TopTab> createState() => _TopTabState();
+}
+
+class _TopTabState extends State<_TopTab> {
+  bool hover = false;
+  @override
+  Widget build(BuildContext context) {
+    final page = widget.page;
+    final text = widget.selected ? page.text : ZColors.frame.text;
+    final tab = Container(
+      height: 40,
+      constraints: const BoxConstraints(maxWidth: 220),
+      padding: EdgeInsets.only(
+        left: widget.onClose == null ? 8 : 12,
+        right: widget.onClose == null ? 14 : 4,
+      ),
+      decoration: BoxDecoration(
+        color: widget.selected
+            ? page == ZColors.frame
+                  ? page.raised
+                  : page.surface
+            : hover
+            ? ZColors.frame.raised
+            : null,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          widget.leading,
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.3,
+                    fontWeight: FontWeight.w500,
+                    color: text,
+                  ),
+                ),
+                if (widget.stripe != null)
+                  Container(
+                    height: 2,
+                    width: 22,
+                    margin: const EdgeInsets.only(top: 2),
+                    color: widget.stripe,
+                  ),
+              ],
+            ),
+          ),
+          if (widget.onClose != null) ...[
+            const SizedBox(width: 4),
+            Transform.scale(
+              scale: .82,
+              child: Act(
+                Icons.close,
+                'Disconnect ${widget.title}',
+                widget.onClose,
+                color: widget.selected ? page.muted : ZColors.frame.muted,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    return MouseRegion(
+      onEnter: (_) => setState(() => hover = true),
+      onExit: (_) => setState(() => hover = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: Semantics(
+          button: true,
+          selected: widget.selected,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            onSecondaryTapUp: widget.onMenu == null
+                ? null
+                : (details) => widget.onMenu!(details.globalPosition),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6, right: 2),
+              child: widget.selected
+                  // Status and close icons sit on the page colour here.
+                  ? Theme(
+                      data: Theme.of(context).copyWith(extensions: [page]),
+                      child: tab,
+                    )
+                  : tab,
+            ),
           ),
         ),
       ),
@@ -755,11 +636,19 @@ class _StatusBar extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (session != null && session.connection.group.isNotEmpty) ...[
+            Text(
+              session.connection.group,
+              style: style.copyWith(
+                fontWeight: FontWeight.w600,
+                color: z.label(session.connection.label),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: Text(
-              session == null
-                  ? '${model.connections.length} saved server${model.connections.length == 1 ? '' : 's'}'
-                  : session.connection.address,
+              session?.connection.address ?? '',
               style: style,
               overflow: TextOverflow.ellipsis,
             ),
@@ -792,7 +681,8 @@ class _StatusBar extends StatelessWidget {
               );
             },
           ),
-          if (session?.monitor case final monitor? when session!.connected)
+          if (session?.monitor case final monitor?
+              when session!.connected && session.section != Section.overview)
             ListenableBuilder(
               listenable: monitor,
               builder: (context, _) {

@@ -1,7 +1,7 @@
 name: zeravi
 description: "A fast desktop workspace for remote Linux servers."
 publish_to: 'none'
-version: 1.1.0+1
+version: 1.2.0+1
 
 environment:
   sdk: ^3.13.5
@@ -39,6 +39,10 @@ flutter:
         - asset: assets/fonts/Inter-Medium.otf
           weight: 500
         - asset: assets/fonts/Inter-SemiBold.otf
+          weight: 600
+    - family: Sora
+      fonts:
+        - asset: assets/fonts/Sora-SemiBold.otf
           weight: 600
     - family: JetBrains Mono
       fonts:

@@ -17,7 +17,7 @@ const shortcutHelp = {
   'F2 / Delete': 'Rename or delete the selection',
   'Alt+Left / Right': 'Back or forward',
   'F5': 'Refresh',
-  'Ctrl+B': 'Collapse the sidebar',
+  'Ctrl+B': 'Collapse the section list',
 };
 
 Future<void> showSettings(BuildContext context, AppModel model) =>

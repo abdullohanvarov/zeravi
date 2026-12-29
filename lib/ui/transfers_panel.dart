@@ -10,7 +10,7 @@ class TransfersPanel extends StatelessWidget {
     elevation: 12,
     color: context.z.surface,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(6),
       side: BorderSide(color: context.z.line),
     ),
     child: SizedBox(

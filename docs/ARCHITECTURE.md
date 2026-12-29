@@ -15,7 +15,7 @@ backend and no agent on the server.
 | `lib/services/credentials.dart` | System keyring access |
 | `lib/state` | `AppModel`, one `ServerSession` per open server, terminals, transfer queue |
 | `cli/zeravi` | Terminal command and MCP server. Python 3 standard library only |
-| `lib/ui` | Widgets. `kit.dart` is the single Material import, `theme.dart` holds the colours |
+| `lib/ui` | Widgets. `kit.dart` is the single Material import, `theme.dart` holds the colours, `logo.dart` the mark and tile pattern |
 
 State lives in `ChangeNotifier`s. A `ServerSession` outlives its connection, so tabs,
 open documents and the current folder survive a reconnect. The state layer asks for

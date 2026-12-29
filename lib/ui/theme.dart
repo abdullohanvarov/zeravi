@@ -6,6 +6,7 @@ import '../data/connection.dart';
 import '../data/preferences.dart';
 
 const monoFont = 'JetBrains Mono';
+const displayFont = 'Sora';
 
 /// Colour roles used across the app. Status colours keep one meaning each.
 class ZColors extends ThemeExtension<ZColors> {
@@ -28,52 +29,69 @@ class ZColors extends ThemeExtension<ZColors> {
   final Color good, warn, bad;
   final bool dark;
 
+  // Glazed tile: lapis grounds, turquoise for action, gold kept for the mark.
   static const _dark = ZColors(
-    canvas: Color(0xff0f1211),
-    surface: Color(0xff151918),
-    raised: Color(0xff1d2321),
-    line: Color(0xff29302e),
-    text: Color(0xffe6ebe9),
-    muted: Color(0xff8f9c97),
-    accent: Color(0xff8bd5bd),
-    onAccent: Color(0xff10261f),
-    good: Color(0xff7bcf9a),
-    warn: Color(0xffe3b75f),
-    bad: Color(0xfff08a80),
+    canvas: Color(0xff0f1430),
+    surface: Color(0xff151b3d),
+    raised: Color(0xff202953),
+    line: Color(0xff2a3464),
+    text: Color(0xffe9edfb),
+    muted: Color(0xff9ca7d0),
+    accent: Color(0xff55d5de),
+    onAccent: Color(0xff05272c),
+    good: Color(0xff7fdc9c),
+    warn: Color(0xfff4c462),
+    bad: Color(0xffff9189),
     dark: true,
   );
   static const _light = ZColors(
-    canvas: Color(0xfff5f7f6),
+    canvas: Color(0xfff6f7fc),
     surface: Color(0xffffffff),
-    raised: Color(0xffecf0ee),
-    line: Color(0xffd9e0dd),
-    text: Color(0xff17201d),
-    muted: Color(0xff5c6964),
-    accent: Color(0xff0f7459),
+    raised: Color(0xffe8ecf8),
+    line: Color(0xffd5dbee),
+    text: Color(0xff131a3a),
+    muted: Color(0xff545f88),
+    accent: Color(0xff2a41b8),
     onAccent: Color(0xffffffff),
-    good: Color(0xff1f7a43),
-    warn: Color(0xff8a5a00),
-    bad: Color(0xffb3372c),
+    good: Color(0xff1b7746),
+    warn: Color(0xff875800),
+    bad: Color(0xffb5312e),
     dark: false,
+  );
+
+  /// The lapis bar across the top. It looks the same in both themes.
+  static const frame = ZColors(
+    canvas: Color(0xff17256f),
+    surface: Color(0xff1f3189),
+    raised: Color(0xff2e44a8),
+    line: Color(0xff4258bd),
+    text: Color(0xfff1f4ff),
+    muted: Color(0xffbcc7f4),
+    accent: Color(0xff5fe0e6),
+    onAccent: Color(0xff06262b),
+    good: Color(0xff8fe6a9),
+    warn: Color(0xfff6cb70),
+    bad: Color(0xffffa59e),
+    dark: true,
   );
 
   static ZColors of(Brightness brightness, Accent accent) {
     final dark = brightness == Brightness.dark;
     final base = dark ? _dark : _light;
     final (color, on) = switch (accent) {
-      Accent.mint => (base.accent, base.onAccent),
+      Accent.glaze => (base.accent, base.onAccent),
       Accent.blue =>
         dark
-            ? (const Color(0xff8ab8f5), const Color(0xff0c2140))
-            : (const Color(0xff1d5fb8), Colors.white),
-      Accent.amber =>
+            ? (const Color(0xff8fb4ff), const Color(0xff0b1c4a))
+            : (const Color(0xff0a63ad), Colors.white),
+      Accent.gold =>
         dark
-            ? (const Color(0xffedbb6c), const Color(0xff2f1f05))
-            : (const Color(0xff8c5507), Colors.white),
+            ? (const Color(0xfff0bd5c), const Color(0xff2e2004))
+            : (const Color(0xff865500), Colors.white),
       Accent.violet =>
         dark
-            ? (const Color(0xffbcaaf2), const Color(0xff221546))
-            : (const Color(0xff6446b5), Colors.white),
+            ? (const Color(0xffc3adf7), const Color(0xff24144c))
+            : (const Color(0xff6b3fb0), Colors.white),
     };
     return ZColors(
       canvas: base.canvas,
@@ -97,9 +115,9 @@ class ZColors extends ThemeExtension<ZColors> {
     ServerLabel.amber => warn,
     ServerLabel.green => good,
     ServerLabel.blue =>
-      dark ? const Color(0xff8ab8f5) : const Color(0xff1d5fb8),
+      dark ? const Color(0xff8fb4ff) : const Color(0xff0a63ad),
     ServerLabel.violet =>
-      dark ? const Color(0xffbcaaf2) : const Color(0xff6446b5),
+      dark ? const Color(0xffc3adf7) : const Color(0xff6b3fb0),
   };
 
   /// Utilisation colour: calm until it needs attention.
@@ -114,14 +132,14 @@ class ZColors extends ThemeExtension<ZColors> {
     selection: accent.withValues(alpha: .28),
     foreground: text,
     background: canvas,
-    black: dark ? const Color(0xff29302e) : const Color(0xff17201d),
+    black: dark ? const Color(0xff2a3464) : const Color(0xff131a3a),
     red: bad,
     green: good,
     yellow: warn,
     blue: label(ServerLabel.blue),
     magenta: label(ServerLabel.violet),
-    cyan: dark ? const Color(0xff7ccbd1) : const Color(0xff12717a),
-    white: dark ? const Color(0xffc9d1ce) : const Color(0xff5c6964),
+    cyan: dark ? const Color(0xff55d5de) : const Color(0xff0b6f7a),
+    white: dark ? const Color(0xffcdd5ef) : const Color(0xff545f88),
     brightBlack: muted,
     brightRed: dark ? const Color(0xffffa79f) : const Color(0xff8f261c),
     brightGreen: dark ? const Color(0xff9ce3b5) : const Color(0xff145c31),
@@ -129,7 +147,7 @@ class ZColors extends ThemeExtension<ZColors> {
     brightBlue: dark ? const Color(0xffb0d0fb) : const Color(0xff134788),
     brightMagenta: dark ? const Color(0xffd4c7fa) : const Color(0xff4a308e),
     brightCyan: dark ? const Color(0xffa3e0e4) : const Color(0xff0b555c),
-    brightWhite: dark ? const Color(0xffffffff) : const Color(0xff17201d),
+    brightWhite: dark ? const Color(0xffffffff) : const Color(0xff131a3a),
     searchHitBackground: warn.withValues(alpha: .35),
     searchHitBackgroundCurrent: warn,
     searchHitForeground: canvas,
@@ -146,8 +164,14 @@ extension ZTheme on BuildContext {
   ZColors get z => Theme.of(this).extension<ZColors>()!;
 }
 
-ThemeData buildTheme(Brightness brightness, Accent accent) {
-  final z = ZColors.of(brightness, accent);
+ThemeData buildTheme(Brightness brightness, Accent accent) =>
+    _themeFor(ZColors.of(brightness, accent));
+
+/// For widgets that sit on the lapis bar.
+final frameTheme = _themeFor(ZColors.frame);
+
+ThemeData _themeFor(ZColors z) {
+  final brightness = z.dark ? Brightness.dark : Brightness.light;
   final scheme =
       ColorScheme.fromSeed(
         seedColor: z.accent,
@@ -170,7 +194,7 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
         onSecondaryContainer: z.text,
         surfaceTint: Colors.transparent,
       );
-  final radius = BorderRadius.circular(7);
+  final radius = BorderRadius.circular(5);
   OutlineInputBorder border(Color color, [double width = 1]) =>
       OutlineInputBorder(
         borderRadius: radius,
@@ -194,7 +218,8 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
     splashFactory: NoSplash.splashFactory,
     textTheme: TextTheme(
       titleLarge: TextStyle(
-        fontSize: 20,
+        fontFamily: displayFont,
+        fontSize: 19,
         fontWeight: FontWeight.w600,
         color: z.text,
         letterSpacing: -.3,
@@ -228,6 +253,7 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
         shape: shape,
         minimumSize: const Size(0, 32),
         visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 16),
       ),
     ),
@@ -239,6 +265,7 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
         side: BorderSide(color: z.line),
         minimumSize: const Size(0, 32),
         visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 14),
       ),
     ),
@@ -248,6 +275,7 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
         shape: shape,
         minimumSize: const Size(0, 32),
         visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 12),
       ),
     ),
@@ -272,20 +300,20 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
     tooltipTheme: TooltipThemeData(
       waitDuration: const Duration(milliseconds: 450),
       decoration: BoxDecoration(
-        color: z.dark ? const Color(0xff303836) : const Color(0xff17201d),
+        color: z.dark ? const Color(0xff33407a) : const Color(0xff131a3a),
         borderRadius: BorderRadius.circular(6),
       ),
       textStyle: const TextStyle(
         fontFamily: 'Inter',
         fontSize: 12,
-        color: Color(0xffeef3f1),
+        color: Color(0xfff1f4ff),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: z.surface,
       elevation: 8,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(6),
         side: BorderSide(color: z.line),
       ),
       textStyle: TextStyle(fontFamily: 'Inter', fontSize: 13, color: z.text),
@@ -300,12 +328,12 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
     dialogTheme: DialogThemeData(
       backgroundColor: z.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: z.line),
       ),
       titleTextStyle: TextStyle(
-        fontFamily: 'Inter',
-        fontSize: 17,
+        fontFamily: displayFont,
+        fontSize: 16,
         fontWeight: FontWeight.w600,
         color: z.text,
       ),
@@ -321,7 +349,7 @@ ThemeData buildTheme(Brightness brightness, Accent accent) {
       ),
       closeIconColor: z.muted,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(6),
         side: BorderSide(color: z.line),
       ),
     ),

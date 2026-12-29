@@ -168,16 +168,30 @@ class OverviewView extends StatelessWidget {
     );
   }
 
+  /// The three readings share one panel, split by rules.
   Widget _grid(List<Widget> children) => LayoutBuilder(
     builder: (context, constraints) {
-      final columns = constraints.maxWidth > 560 ? 3 : 1;
-      final width = (constraints.maxWidth - (columns - 1) * 14) / columns;
-      return Wrap(
-        spacing: 14,
-        runSpacing: 14,
-        children: [
-          for (final child in children) SizedBox(width: width, child: child),
-        ],
+      final wide = constraints.maxWidth > 560;
+      final line = BorderSide(color: context.z.line);
+      return Panel(
+        padding: EdgeInsets.zero,
+        child: Flex(
+          direction: wide ? Axis.horizontal : Axis.vertical,
+          children: [
+            for (final (index, child) in children.indexed)
+              Flexible(
+                flex: wide ? 1 : 0,
+                child: Container(
+                  decoration: index == 0
+                      ? null
+                      : BoxDecoration(
+                          border: wide ? Border(left: line) : Border(top: line),
+                        ),
+                  child: child,
+                ),
+              ),
+          ],
+        ),
       );
     },
   );
@@ -188,41 +202,45 @@ class OverviewView extends StatelessWidget {
     String value,
     String detail,
     Widget chart,
-  ) => Panel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            FittedBox(
+              fit: BoxFit.scaleDown,
               child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
+                value,
+                style: const TextStyle(
+                  fontFamily: displayFont,
+                  fontSize: 26,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.5,
+                ),
               ),
             ),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-                fontFeatures: [FontFeature.tabularFigures()],
+            const SizedBox(height: 4),
+            Tooltip(
+              message: detail,
+              child: Text(
+                detail,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        SizedBox(height: 64, child: chart),
-        const SizedBox(height: 10),
-        Text(
-          detail,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
+      ),
+      const SizedBox(height: 14),
+      SizedBox(height: 60, child: chart),
+    ],
   );
 
   Widget _disks(BuildContext context, ServerSnapshot data) {

@@ -43,7 +43,7 @@ class _SnippetsState extends State<_Snippets> {
       height: 400,
       child: items.isEmpty
           ? EmptyState(
-              Icons.bolt,
+              Icons.data_object,
               'Save the commands you repeat',
               'Deploys, restarts and log tails run from here or from Ctrl+K.',
               action: OutlinedButton(

@@ -28,6 +28,7 @@ void main() {
             'Inter',
             ['Inter-Regular.otf', 'Inter-Medium.otf', 'Inter-SemiBold.otf'],
           ),
+          ('Sora', ['Sora-SemiBold.otf']),
           ('JetBrains Mono', ['JetBrainsMono-Regular.ttf']),
         ]) {
           final loader = FontLoader(family);

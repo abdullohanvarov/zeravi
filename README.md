@@ -4,6 +4,8 @@ A desktop SSH client for people who look after Linux servers. Terminals, files, 
 code editor, services, containers, tunnels and live metrics sit in one window, and
 nothing has to be installed on the server.
 
+![The list of saved servers](docs/images/servers.png)
+
 ![Server overview with a terminal beside it](docs/images/overview.png)
 
 *Screenshots use a disposable test server.*
@@ -63,7 +65,7 @@ See [Terminal and AI agents](docs/TERMINAL.md).
 | Ctrl+` | Show or hide the terminal |
 | Ctrl+Shift+T | New terminal in the current folder |
 | Ctrl+Shift+F / C / V | Search, copy, paste in the terminal |
-| Ctrl+B | Collapse the sidebar |
+| Ctrl+B | Collapse the section list |
 | Ctrl+, | Settings |
 | Ctrl+S / Ctrl+F | Save, find in the editor |
 | Ctrl+L / Ctrl+F / Ctrl+H | Path, filter, hidden files in the file list |

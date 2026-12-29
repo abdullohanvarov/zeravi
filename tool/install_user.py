@@ -54,7 +54,9 @@ def install(entry_path, icon):
     COMPLETION.parent.mkdir(parents=True, exist_ok=True)
     COMPLETION.write_text(subprocess.run([str(LINK), 'completion', 'bash'], check=True, text=True, capture_output=True).stdout)
     ICON.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / 'packaging/linux/zeravi.svg', ICON)
+    # A new file, so desktops notice that the picture changed.
+    ICON.unlink(missing_ok=True)
+    shutil.copy(ROOT / 'packaging/linux/zeravi.svg', ICON)
     entry = (ROOT / 'packaging/linux/com.example.zeravi.desktop').read_text()
     entry = entry.replace('/opt/zeravi/zeravi', str(APP / 'zeravi')).replace('Icon=zeravi', f'Icon={icon}')
     entry_path.parent.mkdir(parents=True, exist_ok=True)

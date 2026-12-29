@@ -22,7 +22,7 @@ import threading
 import time
 
 APP_ID = 'com.example.zeravi'
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 SELF = Path(__file__).resolve()
 SHIMS = SELF.parent / 'shims'
 ASKPASS = SHIMS / 'zeravi-askpass'

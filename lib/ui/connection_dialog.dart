@@ -386,7 +386,7 @@ class TrustDialog extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: context.z.canvas,
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(5),
               border: Border.all(color: context.z.line),
             ),
             child: SelectableText(

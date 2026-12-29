@@ -34,12 +34,11 @@ class SessionView extends StatefulWidget {
     required this.onPalette,
     required this.onDisconnect,
     required this.onMessage,
-    required this.onSnippets,
   });
   final AppModel model;
   final ServerSession session;
   final bool nativeDrag;
-  final VoidCallback onPalette, onDisconnect, onSnippets;
+  final VoidCallback onPalette, onDisconnect;
   final Notify onMessage;
   @override
   State<SessionView> createState() => SessionViewState();
@@ -181,80 +180,122 @@ class SessionViewState extends State<SessionView> {
             if (session.section == Section.overview) session.monitor?.refresh();
           },
         },
-        child: Column(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _header(),
-            const Divider(),
-            if (!session.connected) _offline(),
-            Expanded(child: _workspace()),
+            _nav(
+              model.prefs.sidebarCollapsed ||
+                  MediaQuery.sizeOf(context).width < 900,
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Column(
+                children: [
+                  if (!session.connected) _offline(),
+                  Expanded(child: _workspace()),
+                ],
+              ),
+            ),
           ],
         ),
       );
     },
   );
 
-  Widget _header() {
+  Widget _nav(bool narrow) {
     final z = context.z;
     final prefs = model.prefs;
-    return Container(
-      height: 48,
+    final dockTip = prefs.terminalBottom
+        ? 'Dock terminal on the right'
+        : 'Dock terminal at the bottom';
+    void turnDock() =>
+        model.setPrefs((prefs) => prefs.terminalBottom = !prefs.terminalBottom);
+    final dockIcon = prefs.terminalBottom
+        ? Icons.vertical_split_outlined
+        : Icons.horizontal_split_outlined;
+    final fold = Act(
+      narrow ? Icons.chevron_right : Icons.chevron_left,
+      narrow ? 'Expand sections (Ctrl+B)' : 'Collapse sections (Ctrl+B)',
+      () => model.setPrefs(
+        (prefs) => prefs.sidebarCollapsed = !prefs.sidebarCollapsed,
+      ),
+    );
+    final leave = Act(
+      Icons.power_settings_new,
+      'Disconnect',
+      widget.onDisconnect,
+    );
+    return Material(
       color: z.surface,
-      padding: const EdgeInsets.only(left: 8, right: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+      child: SizedBox(
+        width: narrow ? 50 : 184,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 10),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 children: [
-                  for (final entry in sectionInfo.entries)
-                    _SectionTab(
+                  for (final (index, entry) in sectionInfo.entries.indexed)
+                    _NavRow(
                       icon: entry.value.$1,
                       text: entry.value.$2,
+                      tooltip: narrow
+                          ? '${entry.value.$2} (Ctrl+${index + 1})'
+                          : 'Ctrl+${index + 1}',
+                      narrow: narrow,
                       selected: session.section == entry.key && !maximized,
                       onTap: () => show(entry.key),
                     ),
                 ],
               ),
             ),
-          ),
-          if (session.connection.label != ServerLabel.none)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Pill(
-                session.connection.group.isEmpty
-                    ? session.connection.name
-                    : session.connection.group,
-                z.label(session.connection.label),
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _NavRow(
+                    icon: Icons.terminal,
+                    text: prefs.showTerminal
+                        ? 'Hide terminal'
+                        : 'Show terminal',
+                    tooltip: prefs.showTerminal
+                        ? 'Hide terminal (Ctrl+`)'
+                        : 'Show terminal (Ctrl+`)',
+                    narrow: narrow,
+                    onTap: toggleTerminal,
+                  ),
+                  _NavRow(
+                    icon: Icons.code,
+                    text: 'Open in VS Code',
+                    tooltip: 'Open folder in VS Code',
+                    narrow: narrow,
+                    onTap: session.connected
+                        ? () => openInCode(session.path)
+                        : null,
+                  ),
+                  const SizedBox(height: 6),
+                  if (narrow) ...[
+                    Center(child: Act(dockIcon, dockTip, turnDock)),
+                    Center(child: leave),
+                    if (MediaQuery.sizeOf(context).width >= 900)
+                      Center(child: fold),
+                  ] else
+                    Row(
+                      children: [
+                        fold,
+                        Act(dockIcon, dockTip, turnDock),
+                        const Spacer(),
+                        leave,
+                      ],
+                    ),
+                ],
               ),
             ),
-          Act(Icons.bolt, 'Snippets', widget.onSnippets),
-          Act(
-            Icons.code,
-            'Open folder in VS Code',
-            session.connected ? () => openInCode(session.path) : null,
-          ),
-          Act(
-            prefs.terminalBottom
-                ? Icons.horizontal_split_outlined
-                : Icons.vertical_split_outlined,
-            prefs.terminalBottom
-                ? 'Dock terminal on the right'
-                : 'Dock terminal at the bottom',
-            () => model.setPrefs(
-              (prefs) => prefs.terminalBottom = !prefs.terminalBottom,
-            ),
-          ),
-          Act(
-            Icons.terminal,
-            prefs.showTerminal
-                ? 'Hide terminal (Ctrl+`)'
-                : 'Show terminal (Ctrl+`)',
-            toggleTerminal,
-            selected: prefs.showTerminal,
-          ),
-          Act(Icons.power_settings_new, 'Disconnect', widget.onDisconnect),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -431,34 +472,52 @@ class SessionViewState extends State<SessionView> {
   );
 }
 
-class _SectionTab extends StatelessWidget {
-  const _SectionTab({
+class _NavRow extends StatelessWidget {
+  const _NavRow({
     required this.icon,
     required this.text,
-    required this.selected,
+    required this.tooltip,
+    required this.narrow,
     required this.onTap,
+    this.selected = false,
   });
   final IconData icon;
-  final String text;
-  final bool selected;
-  final VoidCallback onTap;
+  final String text, tooltip;
+  final bool narrow, selected;
+  final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 2),
-    child: TextButton(
-      onPressed: onTap,
-      style: TextButton.styleFrom(
-        foregroundColor: selected ? context.z.text : context.z.muted,
-        backgroundColor: selected ? context.z.raised : null,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
+  Widget build(BuildContext context) {
+    final z = context.z;
+    final mark = Icon(icon, size: 17, color: selected ? z.accent : null);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Tooltip(
+        message: tooltip,
+        child: TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            foregroundColor: selected ? z.text : z.muted,
+            backgroundColor: selected ? z.accent.withValues(alpha: .15) : null,
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 0 : 9),
+            minimumSize: const Size(0, 34),
+          ),
+          child: narrow
+              ? mark
+              : Row(
+                  children: [
+                    mark,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
       ),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: selected ? context.z.accent : null),
-          const SizedBox(width: 7),
-          Text(text),
-        ],
-      ),
-    ),
-  );
+    );
+  }
 }

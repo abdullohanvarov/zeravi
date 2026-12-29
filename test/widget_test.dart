@@ -63,10 +63,8 @@ void main() {
       (saved.name, saved.group, saved.label),
       ('Dev machine', 'Lab', ServerLabel.red),
     );
-    await tester.tapAt(
-      tester.getCenter(find.text('Dev machine').first),
-      buttons: 2,
-    );
+    expect(find.text('Dev machine'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('Dev machine')), buttons: 2);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();

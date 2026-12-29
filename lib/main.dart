@@ -69,7 +69,7 @@ class _StorageError extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: buildTheme(Brightness.dark, Accent.mint),
+    theme: buildTheme(Brightness.dark, Accent.glaze),
     home: Scaffold(
       body: EmptyState(
         Icons.storage_rounded,
